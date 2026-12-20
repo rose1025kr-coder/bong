@@ -1,0 +1,1226 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<title>봉당구장 잭팟 태블릿</title>
+<script>window.BONG_ROLE = 'table';</script>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  html, body { min-height: 100%; }
+  body { margin: 0; color: #f8fafc; background: #03231a; background: radial-gradient(circle at 50% 0%, #0b4d36 0%, #052e22 45%, #021a13 100%); background-attachment: fixed; font-family: 'Pretendard', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif; }
+  .card { background: rgba(4, 38, 28, 0.88); border: 1px solid rgba(110, 231, 183, 0.18); border-radius: 26px; }
+  .sub { background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(110, 231, 183, 0.14); border-radius: 20px; }
+  .gold { color: #fcd34d; }
+  .mint { color: #6ee7b7; }
+  .inp { width: 100%; background: #0f172a; border: 1px solid #334155; border-radius: 12px; color: #fff; padding: 10px 12px; font-weight: 700; font-size: 16px; }
+  .inp:focus { outline: none; border-color: #fbbf24; }
+  .inp-gold { color: #fcd34d; }
+  @keyframes pop { 0% { transform: scale(.6); opacity: 0 } 100% { transform: scale(1); opacity: 1 } }
+  .pop { animation: pop .35s cubic-bezier(.2,1.4,.4,1) both; }
+  @keyframes glow { 0%,100% { box-shadow: 0 0 20px rgba(251,191,36,.35) } 50% { box-shadow: 0 0 45px rgba(251,191,36,.8) } }
+  .glow { animation: glow 1.2s ease-in-out infinite; }
+  button { -webkit-tap-highlight-color: transparent; }
+  @keyframes reelspin { from { transform: translateY(0) } to { transform: translateY(var(--loop)) } }
+  @media (prefers-reduced-motion: reduce) { .reelstrip { animation-duration: 2.5s !important; } }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="module">
+import React, { useEffect, useRef, useState, useCallback } from 'https://esm.sh/react@18.3.1';
+import { createRoot } from 'https://esm.sh/react-dom@18.3.1/client?deps=react@18.3.1';
+import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import {
+  initializeFirestore, doc, collection, query, where, setDoc, onSnapshot,
+  writeBatch, runTransaction, serverTimestamp, increment,
+} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  EmailAuthProvider, reauthenticateWithCredential, updatePassword,
+} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+
+const h = React.createElement;
+
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyAcX2HpPiCXVG7-zUlnF6Y5xapxAyEnnqI',
+  authDomain: 'bong-c8cce.firebaseapp.com',
+  projectId: 'bong-c8cce',
+  storageBucket: 'bong-c8cce.firebasestorage.app',
+  messagingSenderId: '731641819953',
+  appId: '1:731641819953:web:94057ef32ba546f769b610',
+};
+
+const CMD = 'bongRouletteCommands';
+const WINS = 'bongRouletteWins';
+const TABLE_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+// ★ 그림 15개. 실제 이미지를 쓰려면 GitHub 저장소에 images 폴더를 만들어 올리고,
+//   아래 IMAGES에 순서대로 경로를 적으세요. 예) const IMAGES = ['images/01.png', 'images/02.png', ...];
+//   비워두면 아래 이모지로 표시됩니다.
+const IMAGES = [];
+const SYMBOLS = [
+  { n: '당구 큐대', e: '🪄' },
+  { n: '세손가락 장갑', e: '🧤' },
+  { n: '당구 초크', e: '🧊' },
+  { n: '흰색 6점구', e: '⚪' },
+  { n: '빨강 6점구', e: '🔴' },
+  { n: '노랑 6점구', e: '🟡' },
+  { n: '포켓볼', e: '🎱' },
+  { n: '나인볼', e: '9️⃣' },
+  { n: '삼구', e: '⚪🔴🟡', s: 0.42 },
+  { n: '사구', e: '🔴⚪🔴🟡', s: 0.32 },
+  { n: '당구대', e: '🟩' },
+  { n: '원형 "봉"', bong: true },
+  { n: '라면', e: '🍜' },
+  { n: '로또', e: '🎟️' },
+  { n: '빵빠레', e: '🎉' },
+];
+
+const DEFAULT_CFG = {
+  title: '봉당구장 잭팟',
+  active: [0, 2, 11, 12, 13, 14],
+  matchMode: 3,
+  totalHours: 1500,
+  spinSec: 8,
+  prizes: [
+    { id: 'p1', name: '로또 1장', sym: 13, target: 231, cycle: 6.5, unlock: 0 },
+    { id: 'p2', name: '라면시식권 1장', sym: 12, target: 31, cycle: 48, unlock: 0 },
+    { id: 'p3', name: '당구장이용권 1만원', sym: 2, target: 8, cycle: 187.5, unlock: 0 },
+    { id: 'p4', name: '당구장이용권 2만원', sym: 14, target: 6, cycle: 240, unlock: 0 },
+    { id: 'p5', name: '개인큐', sym: 0, target: 1, cycle: 0, unlock: 1200, tables: [1, 2, 3, 4, 5, 6, 7] },
+    { id: 'p6', name: '당구장이용권 3만원', sym: 11, target: 4, cycle: 375, unlock: 0 },
+  ],
+};
+
+// 사이트 로그인용 매장 계정 (사용자는 비밀번호만 입력합니다)
+const STORE_EMAIL = 'store@bong-c8cce.app';
+
+let db = null, auth = null;
+try {
+  const app = getApps()[0] || initializeApp(FIREBASE_CONFIG);
+  db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  auth = getAuth(app);
+} catch (e) { console.error('Firebase init 실패', e); }
+
+// ---------- 도우미 ----------
+const mkStore = (getS) => ({
+  get(k) { try { return getS().getItem(k); } catch { return null; } },
+  set(k, v) { try { getS().setItem(k, v); } catch {} },
+  del(k) { try { getS().removeItem(k); } catch {} },
+});
+const LS = mkStore(() => window.localStorage);
+const SS = mkStore(() => window.sessionStorage);
+const rid = () => Math.random().toString(36).slice(2, 8);
+const errMsg = (e) => e?.code || e?.message || 'unknown';
+const num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const fmtDur = (sec) => {
+  const t = Math.max(0, Math.floor(sec)), hh = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), ss = t % 60;
+  return hh > 0 ? `${hh}시간 ${String(m).padStart(2, '0')}분 ${String(ss).padStart(2, '0')}초` : `${String(m).padStart(2, '0')}분 ${String(ss).padStart(2, '0')}초`;
+};
+const fmtHours = (hr) => { const t = Math.round(hr * 60); return `${Math.floor(t / 60)}시간 ${t % 60}분`; };
+const STATUS_TEXT = { playing: '가동중', paused: '일시정지', stopped: '대기' };
+const ACTION_STATUS = { start: 'playing', pause: 'paused', stop: 'stopped' };
+const validTable = (n) => Number.isInteger(n) && n >= 1 && n <= 9;
+
+async function sha256(t) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('bong:' + t));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+const checkPin = async (cfg, pin) => (await sha256(pin)) === (cfg.pwHash || (await sha256('0000')));
+
+const cycleOf = (p, c) => (num(p.cycle) > 0 ? num(p.cycle) : num(c.totalHours, 1500) / Math.max(1, num(p.target, 1)));
+
+// 균등 분배: 9대 합산 누적 가동시간 기준으로 "지금까지 나와도 되는 개수"를 계산하고,
+// 실제 당첨 수가 그보다 적은 경품 하나를 이번 추첨에 줍니다. 목표 횟수를 절대 넘지 않습니다.
+// 기준 시간 = 9대가 룰렛을 돌린 시간의 합계 (실제 시계 시간이 아님)
+const prizeAllowedAt = (p, tableId) => !Array.isArray(p.tables) || p.tables.includes(tableId); // 설정 없으면 전체 태블릿
+function pickPrize(c, st, tableId) {
+  const hrs = num(st.secs) / 3600;
+  let best = null, gap = 0;
+  (c.prizes || []).forEach((p) => {
+    const tg = Math.floor(num(p.target));
+    if (p.off || tg <= 0 || !(c.active || []).includes(Number(p.sym))) return; // 지급 중지된 경품은 안 나옴
+    if (!prizeAllowedAt(p, tableId)) return; // 이 태블릿에서는 안 나오는 경품
+    const un = num(p.unlock);
+    if (hrs < un) return;
+    const cyc = cycleOf(p, c);
+    const allowed = Math.min(tg, un > 0 ? 1 + Math.floor((hrs - un) / cyc) : Math.floor(hrs / cyc));
+    const d = allowed - ((st.wins || {})[p.id] || 0);
+    if (d > gap) { gap = d; best = p; }
+  });
+  return best;
+}
+
+function makeReels(c, prize) {
+  const N = SYMBOLS.length;
+  const act = c.active || [];
+  if (prize) {
+    const s = Number(prize.sym);
+    const r = [s, s, s];
+    if (c.matchMode === 2 && act.length < N && Math.random() < 0.5) {
+      let o; do { o = Math.floor(Math.random() * N); } while (o === s || act.includes(o));
+      r[Math.floor(Math.random() * 3)] = o;
+    }
+    return r;
+  }
+  const bad = (r) => {
+    if (r[0] === r[1] && r[1] === r[2]) return true;
+    if (c.matchMode === 2) for (const [a, b] of [[0, 1], [1, 2], [0, 2]]) if (r[a] === r[b] && act.includes(r[a])) return true;
+    return false;
+  };
+  let r, guard = 0;
+  do { r = [0, 1, 2].map(() => Math.floor(Math.random() * N)); } while (bad(r) && ++guard < 500);
+  return r;
+}
+
+// ---------- 소리 ----------
+let actx = null;
+function enableSound() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch {} }
+function beep(f, d, type = 'square', v = 0.05) {
+  if (!actx) return;
+  try {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.value = f; g.gain.value = v;
+    o.connect(g); g.connect(actx.destination);
+    const now = actx.currentTime;
+    g.gain.exponentialRampToValueAtTime(0.0001, now + d);
+    o.start(now); o.stop(now + d);
+  } catch {}
+}
+
+// ---------- 공통 UI ----------
+// ---------- 직접 그린 그림 (SVG) ----------
+const ball = (cx, cy, r, fill, dot, dots = true) => {
+  let d = '';
+  if (dots) {
+    const pts = [[-0.34, -0.42], [0.34, -0.42], [-0.34, 0], [0.34, 0], [-0.34, 0.42], [0.34, 0.42]];
+    d = pts.map(([x, y]) => `<circle cx="${cx + x * r}" cy="${cy + y * r}" r="${r * 0.12}" fill="${dot}"/>`).join('');
+  }
+  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" stroke="rgba(0,0,0,.35)" stroke-width="${r * 0.06}"/>${d}<ellipse cx="${cx - r * 0.42}" cy="${cy - r * 0.68}" rx="${r * 0.22}" ry="${r * 0.11}" fill="#fff" opacity=".55"/>`;
+};
+const SVGS = [
+  // 0 당구 큐대
+  `<g transform="rotate(-45 50 50)"><rect x="47" y="4" width="6" height="8" rx="2" fill="#2563eb"/><rect x="47" y="11" width="6" height="5" fill="#f8fafc"/><path d="M47 16 L53 16 L56 70 L44 70 Z" fill="#e8c07a"/><path d="M44 70 L56 70 L58 92 Q50 97 42 92 Z" fill="#3b1f0e"/><rect x="43.5" y="68" width="13" height="4" fill="#fbbf24"/><path d="M49 18 L50 68" stroke="#fff" stroke-width="1.5" opacity=".5"/></g>`,
+  // 1 세손가락 장갑
+  `<path d="M28 52 Q26 40 30 36 L30 18 Q30 12 36 12 Q42 12 42 18 L42 34 L44 34 L44 12 Q44 6 50 6 Q56 6 56 12 L56 34 L58 34 L58 16 Q58 10 64 10 Q70 10 70 16 L70 58 Q70 80 54 88 L38 88 Q30 80 28 66 Z" fill="#1e3a8a" stroke="#0f172a" stroke-width="2.5"/><path d="M30 18 L30 40 L42 40 L42 18 Z" fill="#e8c9a8"/><path d="M44 12 L44 40 L56 40 L56 12 Z" fill="#e8c9a8"/><path d="M58 16 L58 42 L70 42 L70 16 Z" fill="#1e3a8a"/><path d="M34 74 L64 74" stroke="#60a5fa" stroke-width="4"/><path d="M30 18 Q30 12 36 12 Q42 12 42 18 M44 12 Q44 6 50 6 Q56 6 56 12" stroke="#0f172a" stroke-width="2.5" fill="none"/>`,
+  // 2 당구 초크
+  `<path d="M50 12 L86 30 L50 48 L14 30 Z" fill="#60a5fa" stroke="#1e3a8a" stroke-width="2.5"/><path d="M14 30 L50 48 L50 88 L14 70 Z" fill="#2563eb" stroke="#1e3a8a" stroke-width="2.5"/><path d="M86 30 L50 48 L50 88 L86 70 Z" fill="#1d4ed8" stroke="#1e3a8a" stroke-width="2.5"/><ellipse cx="50" cy="30" rx="16" ry="8" fill="#1e40af"/><rect x="20" y="55" width="24" height="8" fill="#fff" opacity=".85" transform="skewY(27) translate(0 -25)"/>`,
+  // 3 흰색 6점구
+  ball(50, 50, 40, '#f8fafc', '#dc2626'),
+  // 4 빨강 6점구
+  ball(50, 50, 40, '#dc2626', '#fff'),
+  // 5 노랑 6점구
+  ball(50, 50, 40, '#facc15', '#b91c1c'),
+  // 6 포켓볼 (8번)
+  ball(50, 50, 40, '#111827', '', false) + `<circle cx="50" cy="50" r="17" fill="#fff"/><text x="50" y="58" font-size="24" font-weight="900" text-anchor="middle" fill="#111827" font-family="Arial">8</text>`,
+  // 7 나인볼
+  `<circle cx="50" cy="50" r="40" fill="#fff" stroke="rgba(0,0,0,.35)" stroke-width="2.4"/><path d="M12 36 Q50 30 88 36 L88 64 Q50 70 12 64 Z" fill="#facc15"/><circle cx="50" cy="50" r="15" fill="#fff"/><text x="50" y="58" font-size="22" font-weight="900" text-anchor="middle" fill="#111827" font-family="Arial">9</text><ellipse cx="36" cy="22" rx="11" ry="6" fill="#fff" opacity=".6"/>`,
+  // 8 삼구
+  ball(32, 64, 22, '#f8fafc', '', false) + ball(68, 64, 22, '#dc2626', '', false) + ball(50, 33, 22, '#facc15', '', false),
+  // 9 사구
+  ball(31, 32, 20, '#dc2626', '', false) + ball(69, 32, 20, '#dc2626', '', false) + ball(31, 70, 20, '#f8fafc', '', false) + ball(69, 70, 20, '#facc15', '', false),
+  // 10 당구대
+  `<rect x="10" y="20" width="80" height="60" rx="8" fill="#7c2d12"/><rect x="17" y="27" width="66" height="46" rx="3" fill="#15803d"/><g fill="#0f172a"><circle cx="18" cy="28" r="5"/><circle cx="82" cy="28" r="5"/><circle cx="18" cy="72" r="5"/><circle cx="82" cy="72" r="5"/><circle cx="50" cy="26" r="4"/><circle cx="50" cy="74" r="4"/></g><circle cx="38" cy="52" r="4.5" fill="#fff"/><circle cx="60" cy="44" r="4.5" fill="#dc2626"/><circle cx="64" cy="58" r="4.5" fill="#facc15"/><path d="M14 60 L34 54" stroke="#e8c07a" stroke-width="2.5"/>`,
+  // 11 봉 (아래 별도 처리)
+  '',
+  // 12 라면
+  `<g stroke="#cbd5e1" stroke-width="2.5" fill="none" opacity=".9"><path d="M36 30 Q30 22 36 14"/><path d="M50 28 Q44 20 50 12"/><path d="M64 30 Q58 22 64 14"/></g><path d="M58 8 L80 44 M64 8 L84 42" stroke="#b45309" stroke-width="3"/><ellipse cx="50" cy="46" rx="38" ry="9" fill="#f59e0b"/><path d="M14 46 Q20 54 30 50 Q40 56 50 50 Q60 56 70 50 Q80 54 86 46" stroke="#fde68a" stroke-width="3" fill="none"/><path d="M12 46 L18 78 Q20 86 30 86 L70 86 Q80 86 82 78 L88 46 Z" fill="#dc2626"/><path d="M8 50 L16 50 M84 50 L92 50" stroke="#7f1d1d" stroke-width="6" stroke-linecap="round"/><path d="M22 64 L78 64" stroke="#fde68a" stroke-width="3"/><circle cx="34" cy="46" r="6" fill="#fff"/><circle cx="34" cy="46" r="3" fill="#fbbf24"/><path d="M58 42 L70 42" stroke="#16a34a" stroke-width="4" stroke-linecap="round"/>`,
+  // 13 로또
+  `<rect x="10" y="20" width="80" height="60" rx="8" fill="#fff" stroke="#f59e0b" stroke-width="3"/><rect x="10" y="20" width="80" height="18" rx="8" fill="#dc2626"/><rect x="10" y="30" width="80" height="8" fill="#dc2626"/><text x="50" y="34" font-size="13" font-weight="900" text-anchor="middle" fill="#fde047" font-family="Arial">LOTTO</text><circle cx="28" cy="55" r="8" fill="#facc15"/><circle cx="46" cy="55" r="8" fill="#3b82f6"/><circle cx="64" cy="55" r="8" fill="#ef4444"/><circle cx="78" cy="55" r="6" fill="#22c55e"/><g font-size="9" font-weight="900" text-anchor="middle" fill="#fff" font-family="Arial"><text x="28" y="58">7</text><text x="46" y="58">13</text><text x="64" y="58">45</text></g><path d="M20 70 H80" stroke="#94a3b8" stroke-width="3" stroke-dasharray="5 3"/><path d="M84 12 l3 6 6 1 -4.5 4 1 6 -5.5 -3 -5.5 3 1 -6 -4.5 -4 6 -1z" fill="#fbbf24"/>`,
+  // 14 빵빠레
+  `<path d="M14 88 L36 40 L60 64 Z" fill="#f59e0b" stroke="#b45309" stroke-width="2.5"/><path d="M22 70 L44 48 M18 80 L52 56" stroke="#dc2626" stroke-width="4"/><g stroke-width="4" stroke-linecap="round" fill="none"><path d="M48 40 Q56 28 50 16" stroke="#ec4899"/><path d="M58 50 Q72 46 80 34" stroke="#3b82f6"/><path d="M60 60 Q76 64 88 56" stroke="#22c55e"/></g><g><circle cx="66" cy="18" r="4" fill="#facc15"/><circle cx="86" cy="22" r="3.5" fill="#ef4444"/><rect x="72" y="8" width="6" height="6" fill="#3b82f6" transform="rotate(30 75 11)"/><rect x="88" y="42" width="6" height="6" fill="#ec4899" transform="rotate(20 91 45)"/><circle cx="40" cy="22" r="3.5" fill="#22c55e"/><path d="M78 74 l2 4 4 .5 -3 3 .7 4 -3.7 -2 -3.7 2 .7 -4 -3 -3 4 -.5z" fill="#facc15"/></g>`,
+];
+
+function Sym({ id, size = 64 }) {
+  const s = SYMBOLS[id];
+  if (!s) return null;
+  if (IMAGES[id]) return h('img', { src: IMAGES[id], alt: s.n, style: { width: size, height: size, objectFit: 'contain' } });
+  if (s.bong) return h('div', {
+    style: {
+      width: size * 0.88, height: size * 0.88, borderRadius: '50%',
+      background: 'radial-gradient(circle at 35% 30%, #f87171, #991b1b 70%)',
+      border: `${Math.max(2, size * 0.06)}px solid #fcd34d`, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      color: '#fde68a', fontWeight: 900, fontSize: size * 0.4, boxShadow: '0 2px 6px rgba(0,0,0,.4)',
+    },
+  }, '봉');
+  return h('svg', { viewBox: '0 0 100 100', width: size, height: size, role: 'img', 'aria-label': s.n, dangerouslySetInnerHTML: { __html: SVGS[id] } });
+}
+
+function useToast() {
+  const [t, setT] = useState('');
+  const r = useRef();
+  const show = useCallback((m) => { setT(m); clearTimeout(r.current); r.current = setTimeout(() => setT(''), 3500); }, []);
+  return [t, show];
+}
+
+function useCloud(showToast) {
+  const [cfg, setCfg] = useState(DEFAULT_CFG);
+  const [loaded, setLoaded] = useState(!db);
+  const [round, setRound] = useState(() => num(LS.get('bong_round'), 1) || 1);
+  const [conn, setConn] = useState(db ? '연결 확인중' : '로컬 모드');
+  const [evt, setEvt] = useState(null);
+  useEffect(() => {
+    if (!db) return;
+    const u1 = onSnapshot(doc(db, CMD, 'config'), { includeMetadataChanges: true }, (sn) => {
+      setConn(sn.metadata.fromCache ? '연결 확인중' : '실시간 연결됨');
+      if (sn.exists()) {
+        const d = sn.data();
+        if (d.title === '봉에서' + ' 큐팟') delete d.title; // 예전 이름으로 저장돼 있으면 새 이름 사용
+        setCfg({ ...DEFAULT_CFG, ...d });
+      }
+      if (!sn.metadata.fromCache) setLoaded(true);
+    }, (e) => { setConn('연결 주의'); setLoaded(true); showToast(`설정 수신실패 [${e?.code || 'no-code'}] Firestore 규칙을 확인하세요`); });
+    const u2 = onSnapshot(doc(db, CMD, 'event_state'), (sn) => {
+      if (!sn.exists()) return;
+      const d = sn.data();
+      if (typeof d.eventRound === 'number') { setRound(d.eventRound); LS.set('bong_round', String(d.eventRound)); }
+      setEvt(d);
+    }, () => {});
+    return () => { u1(); u2(); };
+  }, [showToast]);
+  return { cfg, loaded, round, conn, evt };
+}
+
+// 연결 끊김 감지: 인터넷이 끊기거나 서버 연결이 5초 넘게 안 되면 true
+function useLost(conn) {
+  const [net, setNet] = useState(() => navigator.onLine !== false);
+  useEffect(() => {
+    const on = () => setNet(true), off = () => setNet(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
+  const bad = !!db && (!net || conn !== '실시간 연결됨');
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    if (!bad) { setLost(false); return; }
+    const t = setTimeout(() => setLost(true), 5000);
+    return () => clearTimeout(t);
+  }, [bad]);
+  return lost;
+}
+
+function LostBanner({ lost }) {
+  if (!lost) return null;
+  return h('div', {
+    className: 'fixed inset-x-0 top-0 z-[70] text-center px-4 pb-3',
+    style: { background: '#dc2626', color: '#fff', paddingTop: 'max(12px, env(safe-area-inset-top, 0px))', boxShadow: '0 4px 20px rgba(0,0,0,.5)' },
+  },
+    h('div', { className: 'text-2xl sm:text-3xl font-black' }, '⚠ 연결 끊김'),
+    h('div', { className: 'text-sm sm:text-base font-bold mt-1' }, '와이파이를 확인해 주세요. 다시 연결될 때까지 당첨이 나오지 않고, 관리자 명령도 전달되지 않습니다.'));
+}
+
+function TopBar({ title, conn, children }) {
+  return h('div', { className: 'sticky top-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-5 py-3', style: { background: 'rgba(2,26,19,.92)', borderBottom: '1px solid rgba(251,191,36,.35)', backdropFilter: 'blur(6px)' } },
+    h('div', { className: 'flex items-center gap-2 min-w-0' },
+      h('span', { className: `inline-block w-3 h-3 rounded-full shrink-0 ${conn === '실시간 연결됨' ? 'bg-emerald-400' : 'bg-amber-400'}` }),
+      h('span', { className: 'font-black gold truncate' }, title)),
+    h('div', { className: 'flex items-center gap-2 shrink-0' }, children));
+}
+
+function WinOverlay({ win, onClose, sub, action }) {
+  if (!win) return null;
+  return h('div', { className: 'fixed inset-0 z-50 flex items-center justify-center p-6', style: { background: 'rgba(0,0,0,.78)' }, onClick: action ? undefined : onClose },
+    h('div', { className: 'pop glow w-full max-w-md rounded-[32px] p-8 text-center space-y-4', style: { background: 'linear-gradient(#0b4d36,#04261c)', border: '4px solid #fbbf24' } },
+      h('div', { className: 'text-3xl font-black gold' }, '🎉 축하합니다! 🎉'),
+      h('div', { className: 'flex justify-center gap-2' }, [0, 1, 2].map((i) => h('div', { key: i, className: 'rounded-2xl bg-white flex items-center justify-center', style: { width: 84, height: 84 } }, h(Sym, { id: Number(win.sym), size: 64 })))),
+      h('div', { className: 'text-3xl sm:text-4xl font-black text-white' }, win.text || win.name),
+      sub && h('div', { className: 'text-lg font-bold mint' }, sub),
+      action
+        ? h('button', { type: 'button', onClick: action.onClick, className: 'mt-2 w-full py-4 rounded-2xl bg-amber-300 text-slate-950 text-2xl font-black active:scale-95' }, action.label)
+        : h('div', { className: 'text-sm text-slate-300' }, '화면을 누르면 닫힙니다')));
+}
+
+function PinPad({ onDone, title, sub }) {
+  const [v, setV] = useState('');
+  const press = (d) => {
+    const n = (v + d).slice(0, 4);
+    setV(n);
+    if (n.length === 4) setTimeout(() => { onDone(n); setV(''); }, 150);
+  };
+  return h('div', { className: 'space-y-4' },
+    title && h('div', { className: 'text-xl font-black gold' }, title),
+    sub && h('div', { className: 'text-sm mint' }, sub),
+    h('div', { className: 'flex justify-center gap-3' }, [0, 1, 2, 3].map((i) => h('div', {
+      key: i, className: 'w-14 h-16 rounded-2xl flex items-center justify-center text-2xl gold', style: { border: '2px solid rgba(251,191,36,.7)', background: 'rgba(0,0,0,.3)' },
+    }, i < v.length ? '●' : ''))),
+    h('div', { className: 'grid grid-cols-3 gap-3' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', '지움', '0', '취소'].map((k) => h('button', {
+      key: k, type: 'button',
+      onClick: () => (k === '지움' ? setV(v.slice(0, -1)) : k === '취소' ? setV('') : press(k)),
+      className: `py-4 rounded-2xl border border-slate-700 font-black active:scale-95 ${/\d/.test(k) ? 'text-2xl bg-slate-900' : 'text-base bg-slate-800 text-slate-300'}`,
+    }, k))));
+}
+
+const Reels = React.memo(function Reels({ pos, phase, cell, frozen }) {
+  const N = SYMBOLS.length;
+  const H = Math.round(cell * 1.1);
+  return h('div', {
+    className: 'flex gap-2 sm:gap-3 p-3 rounded-[28px]',
+    style: { background: 'linear-gradient(#3b2a06,#1a1203)', border: '5px solid #fbbf24', boxShadow: '0 0 30px rgba(251,191,36,.35), inset 0 0 20px rgba(0,0,0,.6)' },
+  }, [0, 1, 2].map((i) => {
+    const strip = phase === 'spin'
+      ? { animation: `reelspin ${0.42 + i * 0.07}s linear infinite`, animationPlayState: frozen ? 'paused' : 'running', '--loop': `-${N * H}px` }
+      : { transform: `translateY(-${pos[i] * H}px)`, transition: phase === 'stopping' ? `transform ${1.0 + i * 0.5}s cubic-bezier(.12,.7,.2,1)` : 'none' };
+    return h('div', { key: i, className: 'relative overflow-hidden rounded-2xl', style: { position: 'relative', overflow: 'hidden', width: cell, height: H, background: 'linear-gradient(#ffffff,#f1f5f9 45%,#dbe3ec)' } },
+      h('div', { className: 'reelstrip', style: { ...strip, willChange: 'transform' } },
+        Array.from({ length: N * 6 }, (_, j) => h('div', { key: j, style: { height: H, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, h(Sym, { id: j % N, size: cell * 0.68 })))),
+      h('div', { className: 'pointer-events-none absolute inset-0', style: { position: 'absolute', inset: 0, pointerEvents: 'none', background: 'linear-gradient(rgba(0,0,0,.28),transparent 28%,transparent 72%,rgba(0,0,0,.28))' } }));
+  }));
+});
+
+// 받침에 따라 '이/가'
+const josa = (w) => {
+  const c = String(w).trim().slice(-1).charCodeAt(0);
+  if (c >= 0xac00 && c <= 0xd7a3) return (c - 0xac00) % 28 ? '이' : '가';
+  return '이(가)';
+};
+
+// =====================================================================
+// 서브 태블릿 (당구대) 화면
+// =====================================================================
+function TableView({ tableId, cloud, showToast, debug, intervalOverride, onAdmin }) {
+  const { cfg, round, conn, evt } = cloud;
+  const [status, setStatus] = useState('stopped');
+  const [sec, setSec] = useState(0);
+  const [pos, setPos] = useState([0, 1, 2]);
+  const [phase, setPhase] = useState('idle'); // idle: 멈춤 · spin: 계속 회전 · stopping: 멈추는 중 · result: 결과 표시
+  const spinning = phase === 'prestop' || phase === 'stopping';
+  const [msg, setMsg] = useState('');
+  const [win, setWin] = useState(null);
+  const [sound, setSound] = useState(false);
+  const [cell] = useState(() => Math.max(80, Math.min(150, Math.floor((Math.min(window.innerWidth, 720) - 110) / 3))));
+  const posRef = useRef([0, 1, 2]);
+  const busy = useRef(false);
+  const lastDraw = useRef(-1);
+  const lastCmd = useRef(null);
+  const lastEvt = useRef(undefined);
+  const cfgRef = useRef(cfg); cfgRef.current = cfg;
+  const roundRef = useRef(round); roundRef.current = round;
+  const connRef = useRef(conn); connRef.current = conn;
+  const soundRef = useRef(sound); soundRef.current = sound;
+  const drawRef = useRef(null);
+  const statusRef = useRef(status); statusRef.current = status;
+  const phaseRef = useRef(phase); phaseRef.current = phase;
+  const secRef = useRef(0); secRef.current = sec;
+  const [total, setTotal] = useState(0); // 이 태블릿이 이번 회차에 돌린 총 시간(초)
+  const totalRef = useRef(0); totalRef.current = total;
+  const unrepRef = useRef(0); // 아직 서버에 보고하지 않은 가동 초
+  const statsRef = useRef(null);
+  const loadedRef = useRef(false);
+  const genRef = useRef(0);
+  const [endArm, setEndArm] = useState(false);
+  const [pinOpen, setPinOpen] = useState(false);
+  const intervalSec = intervalOverride || Math.max(4, Math.round(num(cfg.spinSec, 8)));
+  const [toNext, setToNext] = useState(intervalSec);
+  useEffect(() => setToNext(intervalSec), [intervalSec]);
+
+  // 관리자 명령 수신
+  useEffect(() => {
+    if (!db) return;
+    return onSnapshot(doc(db, CMD, `table_${tableId}`), (sn) => {
+      const c = sn.exists() ? sn.data() : null;
+      if (!c?.cmdId || c.cmdId === lastCmd.current) return;
+      lastCmd.current = c.cmdId;
+      const st = ACTION_STATUS[c.action];
+      if (!st) return;
+      if (st === 'stopped') { genRef.current++; busy.current = false; setSec(0); setMsg(''); setWin(null); }
+      setStatus(st);
+    }, (e) => showToast(`태블릿 ${tableId} 수신실패 [${e?.code || 'no-code'}]`));
+  }, [tableId, showToast]);
+
+  // 이번 회차 집계 (총 돌린 시간 복원 + 당첨 판단용 캐시)
+  useEffect(() => {
+    loadedRef.current = !db;
+    if (!db) return;
+    return onSnapshot(doc(db, CMD, `stats_r${round}`), (sn) => {
+      const d = sn.exists() ? sn.data() : { secs: 0, wins: {} };
+      statsRef.current = d;
+      if (!loadedRef.current) {
+        loadedRef.current = true;
+        const t = num(d.tables?.[tableId]?.total);
+        totalRef.current = t; setTotal(t);
+      }
+    }, () => {});
+  }, [round, tableId]);
+
+  // 돌린 시간 보고: 상태가 바뀔 때와 가동 중 2분마다 (쓰기 횟수를 줄여 무료 사용량 안에서 운영)
+  function report(st) {
+    if (!db || !loadedRef.current) return;
+    const u = unrepRef.current; unrepRef.current = 0;
+    setDoc(doc(db, CMD, `stats_r${roundRef.current}`), {
+      secs: increment(u),
+      tables: { [tableId]: { st, game: secRef.current, total: totalRef.current, at: Date.now() } },
+    }, { merge: true }).catch(() => { unrepRef.current += u; });
+  }
+  useEffect(() => { report(status); }, [status]);
+  useEffect(() => {
+    if (status !== 'playing') return;
+    const t = setInterval(() => report('playing'), 120000);
+    return () => clearInterval(t);
+  }, [status]);
+
+  const sendSelf = (action) => {
+    if (!db) { if (action === 'stop') { genRef.current++; busy.current = false; setSec(0); setMsg(''); setWin(null); } setStatus(ACTION_STATUS[action]); return; }
+    const issuedAt = Date.now();
+    setDoc(doc(db, CMD, `table_${tableId}`), { tableId, action, cmdId: `${issuedAt}_${rid()}_self`, issuedAt, serverTime: serverTimestamp() })
+      .catch((e) => showToast(`전송 실패: ${errMsg(e)}`));
+  };
+  useEffect(() => {
+    if (!endArm) return;
+    const t = setTimeout(() => setEndArm(false), 3000);
+    return () => clearTimeout(t);
+  }, [endArm]);
+
+  // 전체 초기화 / 새 회차
+  useEffect(() => {
+    if (!evt?.cmdId) return;
+    if (lastEvt.current === undefined) { lastEvt.current = evt.cmdId; return; }
+    if (evt.cmdId === lastEvt.current) return;
+    lastEvt.current = evt.cmdId;
+    busy.current = false; genRef.current++;
+    unrepRef.current = 0; totalRef.current = 0; setTotal(0);
+    setStatus('stopped'); setSec(0); setMsg(''); setWin(null); setPhase('idle');
+    showToast(evt.action === 'new_round' ? `제 ${evt.eventRound}회차가 시작되었습니다` : '관리자가 전체 초기화했습니다');
+  }, [evt, showToast]);
+
+  useEffect(() => {
+    if (status !== 'playing') return;
+    const t = setInterval(() => { setSec((s) => s + 1); setTotal((x) => x + 1); unrepRef.current += 1; if (phaseRef.current === 'spin') setToNext((x) => x - 1); }, 1000);
+    return () => clearInterval(t);
+  }, [status]);
+
+  const draw = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    const c = cfgRef.current;
+    const rnd = roundRef.current;
+    const gen = genRef.current;
+    let prize = null, hoursAt = 0;
+    try {
+      const cache = statsRef.current || { secs: 0, wins: {} };
+      // 평소에는 서버에 쓰지 않고, 경품이 나올 차례로 보일 때만 서버에서 확정 (9대 합산 목표 횟수 초과 방지)
+      if (db && navigator.onLine !== false && connRef.current === '실시간 연결됨' && pickPrize(c, { ...cache, secs: num(cache.secs) + unrepRef.current }, tableId)) {
+        const u = unrepRef.current; unrepRef.current = 0;
+        try {
+          const r = await runTransaction(db, async (tx) => {
+            const ref = doc(db, CMD, `stats_r${rnd}`);
+            const sn = await tx.get(ref);
+            const st0 = sn.exists() ? sn.data() : { secs: 0, wins: {} };
+            const secs = num(st0.secs) + u;
+            const p = pickPrize(c, { ...st0, secs }, tableId);
+            const wins = { ...(st0.wins || {}) };
+            if (p) wins[p.id] = (wins[p.id] || 0) + 1;
+            const tables = { ...(st0.tables || {}), [tableId]: { st: 'playing', game: secRef.current, total: totalRef.current, at: Date.now() } };
+            tx.set(ref, { ...st0, secs, wins, tables });
+            return { p, secs };
+          });
+          prize = r.p; hoursAt = r.secs / 3600;
+        } catch (e) { unrepRef.current += u; throw e; }
+      }
+    } catch (e) { showToast(`추첨 기록 오류: ${errMsg(e)}`); }
+    if (gen !== genRef.current) { busy.current = false; return; }
+
+    const N = SYMBOLS.length;
+    const res = makeReels(c, prize);
+    const start = [0, 1, 2].map(() => Math.floor(Math.random() * N));
+    setMsg(''); setWin(null);
+    posRef.current = start; setPos(start); setPhase('prestop');
+    await new Promise((r) => setTimeout(r, 50));
+    const next = start.map((p, i) => p + N * (2 + i) + ((res[i] - (p % N) + N) % N));
+    posRef.current = next; setPos(next); setPhase('stopping');
+    const tick = soundRef.current ? setInterval(() => beep(880, 0.03), 110) : null;
+    setTimeout(() => {
+      clearInterval(tick);
+      if (gen !== genRef.current) { busy.current = false; setPhase(statusRef.current === 'playing' ? 'spin' : 'idle'); return; }
+      posRef.current = res; setPos(res); setPhase('result');
+      if (prize) {
+        const text = `${prize.name}${josa(prize.name)} 당첨입니다!`;
+        setMsg(text);
+        setWin({ name: prize.name, sym: prize.sym, text });
+        if (soundRef.current) [523, 659, 784, 1047, 1319].forEach((f, i) => setTimeout(() => beep(f, 0.28, 'triangle', 0.09), i * 140));
+        if (db) setDoc(doc(db, WINS, `r${rnd}_t${tableId}_${Date.now()}`), {
+          tableId, prize: prize.name, prizeId: prize.id, sym: Number(prize.sym), round: rnd, hoursAt,
+          issuedAt: Date.now(), serverTime: serverTimestamp(),
+        }).catch((e) => showToast(`당첨 전송 오류: ${errMsg(e)}`));
+      } else {
+        setMsg('아쉽게 꽝! 다시 돌아갑니다');
+        if (soundRef.current) beep(196, 0.35, 'sawtooth', 0.04);
+      }
+      if (!prize) setTimeout(() => { if (gen === genRef.current) resume(); }, 3000); // 꽝은 3초 뒤 자동으로 다시 회전, 당첨은 '룰렛 재개' 버튼을 눌러야 회전
+    }, 2000);
+  };
+  drawRef.current = draw;
+  function resume() {
+    busy.current = false;
+    setWin(null); setMsg('');
+    setPhase(statusRef.current === 'playing' ? 'spin' : 'idle');
+  }
+
+  useEffect(() => {
+    if (status === 'playing' && phase === 'spin' && toNext <= 2) { setToNext(intervalSec); drawRef.current(); }
+  }, [status, phase, toNext, intervalSec]);
+  useEffect(() => { if (status === 'stopped') setToNext(intervalSec); }, [status, intervalSec]);
+
+  useEffect(() => {
+    if (busy.current) return;
+    // 일시정지면 릴을 그 자리에 딱 멈춰두고, 다시 재개하면 이어서 돕니다
+    setPhase((p) => (status === 'playing' || (status === 'paused' && p === 'spin') ? 'spin' : 'idle'));
+  }, [status]);
+
+  const goFull = () => {
+    const el = document.documentElement;
+    const f = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (f) f.call(el).catch?.(() => showToast('Safari는 공유 버튼 > 홈 화면에 추가로 전체화면처럼 쓸 수 있어요'));
+    else showToast('Safari는 공유 버튼 > 홈 화면에 추가로 전체화면처럼 쓸 수 있어요');
+  };
+
+  const prizesShown = (cfg.prizes || []).filter((p) => !p.off && prizeAllowedAt(p, tableId) && (cfg.active || []).includes(Number(p.sym)) && num(p.target) > 0)
+    .sort((a, b) => num(a.target) - num(b.target));
+  const left = Math.max(0, toNext);
+  const label = spinning ? '두근두근... 멈춥니다!' : msg || (status === 'playing' ? '행운의 슬롯 가동 중' : status === 'paused' ? '잠시 멈춤' : '대기 중');
+
+  return h('div', { className: 'min-h-screen' },
+    h(TopBar, { title: `태블릿 ${tableId}`, conn },
+      h('div', { className: 'px-3 py-1.5 rounded-full text-sm font-black', style: { border: '1.5px solid rgba(251,191,36,.7)' } },
+        h('span', { className: status === 'playing' ? 'mint' : status === 'paused' ? 'gold' : 'text-slate-300' }, STATUS_TEXT[status])),
+      h('button', { type: 'button', onClick: () => { enableSound(); setSound(!sound); }, className: 'w-10 h-10 rounded-full bg-slate-900 border border-slate-700 text-lg' }, sound ? '🔊' : '🔇'),
+      h('button', { type: 'button', onClick: goFull, className: 'w-10 h-10 rounded-full bg-slate-900 border border-slate-700 text-lg text-slate-300' }, '⛶')),
+
+    h('div', { className: 'max-w-3xl mx-auto p-4 sm:p-6 space-y-5' },
+      h('div', { className: 'card p-5 sm:p-8 flex flex-col items-center gap-5 text-center' },
+        h('div', { className: 'text-2xl sm:text-3xl font-black gold' }, '🎰 봉당구장 잭팟'),
+        h(Reels, { pos, phase, cell, frozen: status === 'paused' }),
+        status === 'stopped'
+          ? h(React.Fragment, null,
+            h('button', { type: 'button', onClick: () => sendSelf('start'), className: 'glow w-full max-w-sm py-5 rounded-3xl bg-amber-300 text-slate-950 text-3xl font-black active:scale-95' }, '▶ 게임 시작'),
+            h('div', { className: 'text-sm text-slate-300' }, '게임 시작을 누르면 슬롯이 돌아갑니다'))
+          : h(React.Fragment, null,
+            h('div', { className: `text-2xl sm:text-4xl font-black ${msg.includes('당첨') ? 'gold' : 'text-white'}` }, label),
+            status === 'playing' && phase === 'spin' && h('div', { className: 'text-base sm:text-lg font-bold mint' }, `${left}초 뒤 멈춥니다`)),
+        h('div', { className: 'grid grid-cols-2 gap-3 w-full max-w-sm' },
+          h('div', { className: 'sub py-2.5' }, h('div', { className: 'text-xs mint' }, '이번 게임'), h('div', { className: 'text-lg font-black gold' }, fmtDur(sec))),
+          h('div', { className: 'sub py-2.5' }, h('div', { className: 'text-xs mint' }, '총 돌린 시간'), h('div', { className: 'text-lg font-black text-white' }, fmtDur(total)))),
+        status !== 'stopped' && h('div', { className: 'grid grid-cols-2 gap-3 w-full max-w-sm' },
+          status === 'paused'
+            ? h('button', { type: 'button', onClick: () => sendSelf('start'), className: 'py-3 rounded-2xl font-black bg-emerald-400 text-slate-950 active:scale-95' }, '▶ 다시 재개')
+            : h('button', { type: 'button', onClick: () => sendSelf('pause'), className: 'py-3 rounded-2xl font-black bg-amber-300 text-slate-950 active:scale-95' }, '⏸ 일시정지'),
+          h('button', {
+            type: 'button', onClick: () => { if (endArm) { setEndArm(false); sendSelf('stop'); } else setEndArm(true); },
+            className: `py-3 rounded-2xl font-black active:scale-95 ${endArm ? 'bg-rose-500 text-white' : 'bg-rose-950 text-rose-200 border border-rose-700'}`,
+          }, endArm ? '한 번 더 누르면 종료' : '■ 게임 종료')),
+        h('div', { className: 'text-xs text-slate-500' }, `그림 ${cfg.matchMode === 2 ? '2개 이상' : '3개 모두'} 일치 시 당첨`)),
+
+      prizesShown.length > 0 && h('div', { className: 'card p-5 space-y-3' },
+        h('div', { className: 'text-lg font-black gold' }, '🎁 당첨 그림과 경품'),
+        h('div', { className: 'grid grid-cols-2 sm:grid-cols-3 gap-3' }, prizesShown.map((p) => h('div', { key: p.id, className: 'sub p-3 flex items-center gap-3' },
+          h('div', { className: 'w-14 h-14 rounded-xl bg-white/95 flex items-center justify-center shrink-0' }, h(Sym, { id: Number(p.sym), size: 42 })),
+          h('div', { className: 'font-black text-sm text-left' }, p.name))))),
+
+      debug && h('div', { className: 'flex gap-2 justify-center' },
+        h('button', { type: 'button', onClick: () => drawRef.current(), className: 'px-4 py-2 rounded-xl bg-emerald-400 text-slate-950 font-black text-sm' }, '지금 뽑기 (테스트)'))),
+
+    h(WinOverlay, { win, onClose: () => {}, sub: `태블릿 ${tableId} · 직원에게 화면을 보여주세요`, action: { label: '▶ 룰렛 재개', onClick: resume } }),
+
+    onAdmin && h('button', {
+      type: 'button', onClick: () => setPinOpen(true),
+      className: 'fixed z-40 px-3 py-1.5 rounded-full text-xs font-bold text-slate-400',
+      style: { right: 'max(12px, env(safe-area-inset-right, 0px))', bottom: 'max(12px, env(safe-area-inset-bottom, 0px))', background: 'rgba(0,0,0,.35)', border: '1px solid rgba(148,163,184,.3)' },
+    }, '관리자'),
+    pinOpen && h('div', { className: 'fixed inset-0 z-50 flex items-center justify-center p-6', style: { background: 'rgba(0,0,0,.8)' } },
+      h('div', { className: 'card p-6 w-full max-w-sm space-y-4' },
+        h(PinPad, {
+          title: '🔐 관리자 비밀번호', sub: '맞게 입력하면 관리자 화면으로 넘어갑니다',
+          onDone: async (pin) => { if (await checkPin(cfgRef.current, pin)) { setPinOpen(false); onAdmin(); } else showToast('비밀번호가 일치하지 않습니다'); },
+        }),
+        h('button', { type: 'button', onClick: () => setPinOpen(false), className: 'w-full py-3 rounded-xl bg-slate-800 font-bold' }, '닫기'))));
+}
+
+// =====================================================================
+// 메인(관리자) 화면
+// =====================================================================
+function TabletTime({ info, recvAt }) {
+  const [, setT] = useState(0);
+  const playing = info?.st === 'playing';
+  useEffect(() => {
+    if (!playing) return;
+    const t = setInterval(() => setT((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, [playing]);
+  if (!info) return h('div', { className: 'text-xs text-slate-500' }, '아직 기록 없음');
+  const add = playing && recvAt ? Math.min(180, Math.max(0, Math.floor((Date.now() - recvAt) / 1000))) : 0; // 보고가 3분 넘게 없으면 더 늘리지 않음
+  return h('div', { className: 'text-xs text-slate-300 leading-relaxed' },
+    h('div', null, '이번 게임 ', h('b', { className: 'gold' }, fmtDur(num(info.game) + add))),
+    h('div', null, '총 돌린 시간 ', h('b', { className: 'mint' }, fmtDur(num(info.total) + add))));
+}
+
+function AdminGate({ cloud, showToast, onBack, onExit }) {
+  const [ok, setOk] = useState(() => SS.get('bong_admin') === '1');
+  const { cfg, loaded, conn } = cloud;
+  if (ok || SS.get('bong_admin') === '1') return h(AdminPanel, { cloud, showToast, onBack, logout: () => { SS.del('bong_admin'); setOk(false); if (onBack) onBack(); } });
+  const tryPin = async (pin) => {
+    if (await checkPin(cfg, pin)) { SS.set('bong_admin', '1'); setOk(true); }
+    else showToast('비밀번호가 일치하지 않습니다');
+  };
+  return h('div', { className: 'min-h-screen' },
+    h(TopBar, { title: cfg.title || '봉당구장 잭팟', conn }),
+    h('div', { className: 'max-w-sm mx-auto p-6 pt-12' },
+      h('div', { className: 'card p-6' },
+        loaded
+          ? h(PinPad, { title: '🔐 관리자 비밀번호', sub: '4자리 비밀번호를 입력하세요', onDone: tryPin })
+          : h('div', { className: 'text-center mint font-bold py-10' }, '연결 중입니다...')),
+      (onBack || onExit) && h('button', { type: 'button', onClick: onBack || onExit, className: 'mt-4 w-full py-3 rounded-xl bg-slate-800 font-bold text-slate-300' }, onBack ? '← 테이블 화면으로' : '← 처음 화면으로')));
+}
+
+function AdminPanel({ cloud, showToast, logout, onBack }) {
+  const { cfg, round, conn } = cloud;
+  const [tables, setTables] = useState({});
+  const [stats, setStats] = useState({ secs: 0, wins: {} });
+  const recvRef = useRef({});
+  const prevTabRef = useRef({});
+  const [wins, setWins] = useState([]);
+  const [popup, setPopup] = useState(null);
+  const [draft, setDraft] = useState(cfg);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [pwFirst, setPwFirst] = useState('');
+  const winsRef = useRef([]); winsRef.current = wins;
+  const [slots, setSlots] = useState({});
+  const [curSitePw, setCurSitePw] = useState('');
+  const [newSitePw, setNewSitePw] = useState('');
+  useEffect(() => {
+    if (!db) return;
+    return onSnapshot(doc(db, CMD, 'devices'), (sn) => setSlots(sn.exists() ? (sn.data().slots || {}) : {}), () => {});
+  }, []);
+  const releaseSlots = async (ids) => {
+    if (!db) return;
+    try {
+      await runTransaction(db, async (tx) => {
+        const ref = doc(db, CMD, 'devices');
+        const sn = await tx.get(ref);
+        const cur = { ...((sn.exists() && sn.data().slots) || {}) };
+        ids.forEach((i) => { delete cur[i]; });
+        tx.set(ref, { slots: cur });
+      });
+      showToast(ids.length > 1 ? '모든 태블릿 번호를 해제했습니다' : `태블릿 ${ids[0]} 번호를 해제했습니다`);
+    } catch (e) { showToast(`해제 오류: ${errMsg(e)}`); }
+  };
+  const changeSitePw = async () => {
+    if (!auth?.currentUser) { showToast('로그인 정보가 없습니다'); return; }
+    if (newSitePw.length < 6) { showToast('새 사이트 비밀번호는 6자리 이상이어야 합니다'); return; }
+    try {
+      await reauthenticateWithCredential(auth.currentUser, EmailAuthProvider.credential(STORE_EMAIL, curSitePw));
+      await updatePassword(auth.currentUser, newSitePw);
+      setCurSitePw(''); setNewSitePw('');
+      showToast('사이트 비밀번호를 바꿨습니다. 다른 태블릿은 새 비밀번호로 다시 로그인해야 할 수 있습니다');
+    } catch (e) {
+      showToast(['auth/invalid-credential', 'auth/wrong-password'].includes(e?.code) ? '현재 사이트 비밀번호가 틀렸습니다' : `변경 오류: ${errMsg(e)}`);
+    }
+  };
+  const resetRef = useRef(null);
+
+  useEffect(() => { if (!dirty) setDraft(cfg); }, [cfg, dirty]);
+
+  useEffect(() => {
+    if (!db) return;
+    const us = TABLE_IDS.map((id) => onSnapshot(doc(db, CMD, `table_${id}`), (sn) => {
+      const c = sn.exists() ? sn.data() : null;
+      setTables((t) => ({ ...t, [id]: { status: ACTION_STATUS[c?.action] || 'stopped', at: c?.issuedAt || 0 } }));
+    }, () => {}));
+    return () => us.forEach((u) => u());
+  }, []);
+
+  useEffect(() => {
+    if (!db) return;
+    recvRef.current = {}; prevTabRef.current = {};
+    return onSnapshot(doc(db, CMD, `stats_r${round}`), (sn) => {
+      const d = sn.exists() ? sn.data() : { secs: 0, wins: {} };
+      Object.entries(d.tables || {}).forEach(([k, v]) => {
+        const j = JSON.stringify(v);
+        if (prevTabRef.current[k] === j) return;
+        const first = prevTabRef.current[k] === undefined;
+        prevTabRef.current[k] = j;
+        recvRef.current[k] = first ? Math.min(Date.now(), num(v.at) || Date.now()) : Date.now();
+      });
+      setStats(d);
+    }, () => {});
+  }, [round]);
+
+  useEffect(() => {
+    if (!db) return;
+    let first = true;
+    return onSnapshot(query(collection(db, WINS), where('round', '==', round)), (sn) => {
+      const list = sn.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.issuedAt || 0) - (a.issuedAt || 0));
+      setWins(list);
+      if (!first) sn.docChanges().forEach((ch) => {
+        if (ch.type !== 'added') return;
+        const w = ch.doc.data();
+        setPopup({ name: w.prize, sym: w.sym, tableId: w.tableId });
+        showToast(`태블릿 ${w.tableId} 당첨: ${w.prize}`);
+        if (String(w.prize).includes('개인큐')) resetRef.current?.(w);
+      });
+      first = false;
+    }, (e) => showToast(`당첨내역 수신실패 [${e?.code || 'no-code'}]`));
+  }, [round, showToast]);
+
+  useEffect(() => {
+    if (!popup) return;
+    const t = setTimeout(() => setPopup(null), 6000);
+    return () => clearTimeout(t);
+  }, [popup]);
+
+  // ---- 명령 ----
+  const sendCmd = async (ids, action) => {
+    if (!db) { showToast('로컬 모드: 태블릿에 전달되지 않습니다'); return; }
+    if (ids.length > 1) setSending(true);
+    try {
+      const b = writeBatch(db);
+      const issuedAt = Date.now();
+      ids.forEach((id) => b.set(doc(db, CMD, `table_${id}`), { tableId: id, action, cmdId: `${issuedAt}_${rid()}_${id}`, issuedAt, serverTime: serverTimestamp() }));
+      await b.commit();
+      if (ids.length > 1) showToast({ start: '1~9번 전체 가동 시작', pause: '1~9번 전체 일시정지', stop: '1~9번 전체 종료' }[action]);
+    } catch (e) { showToast(`전송 실패: ${errMsg(e)} 다시 눌러주세요`); }
+    finally { setSending(false); }
+  };
+
+  const eventReset = async ({ action, nextRound, reason = 'manual', source = null, guard = null }) => {
+    if (!db) { showToast('로컬 모드'); return false; }
+    const issuedAt = Date.now();
+    const cmdId = `evt_${issuedAt}_${rid()}`;
+    const evtRef = doc(db, CMD, 'event_state');
+    const payload = { action, reason, sourceTableId: source, eventRound: nextRound, cmdId, issuedAt, serverTime: serverTimestamp() };
+    if (guard !== null) {
+      const ok = await runTransaction(db, async (tx) => {
+        const s = await tx.get(evtRef);
+        const cur = s.exists() && typeof s.data().eventRound === 'number' ? s.data().eventRound : guard;
+        if (cur !== guard) return false;
+        tx.set(evtRef, payload);
+        return true;
+      });
+      if (!ok) return false;
+    } else await setDoc(evtRef, payload);
+    const b = writeBatch(db);
+    TABLE_IDS.forEach((id) => b.set(doc(db, CMD, `table_${id}`), { tableId: id, action: 'stop', cmdId: `${cmdId}_t${id}`, issuedAt, serverTime: serverTimestamp() }));
+    if (action === 'reset_all') {
+      winsRef.current.forEach((w) => b.delete(doc(db, WINS, w.id)));
+      b.set(doc(db, CMD, `stats_r${nextRound}`), { secs: 0, wins: {}, tables: {} });
+    }
+    await b.commit();
+    return true;
+  };
+  resetRef.current = async (w) => {
+    try {
+      const ok = await eventReset({ action: 'new_round', nextRound: round + 1, reason: 'grand_cue_win', source: w.tableId, guard: round });
+      if (ok) showToast(`개인큐 당첨! 제 ${round + 1}회차로 자동 전환되었습니다`);
+    } catch (e) { showToast(`자동 회차 전환 오류: ${errMsg(e)}`); }
+  };
+  const resetAll = async () => {
+    if (!window.confirm('이번 회차의 당첨 내역과 누적 가동시간을 모두 지울까요?')) return;
+    try { await eventReset({ action: 'reset_all', nextRound: round }); showToast('전체 초기화되었습니다'); } catch (e) { showToast(`초기화 오류: ${errMsg(e)}`); }
+  };
+  const newRound = async () => {
+    if (!window.confirm(`제 ${round + 1}회차를 새로 시작할까요? 당첨 집계가 처음부터 다시 시작됩니다.`)) return;
+    try { await eventReset({ action: 'new_round', nextRound: round + 1 }); showToast(`제 ${round + 1}회차 시작`); } catch (e) { showToast(`회차 전환 오류: ${errMsg(e)}`); }
+  };
+
+  // ---- 설정 편집 ----
+  const edit = (fn) => { setDraft((d) => fn(d)); setDirty(true); };
+  const updPrize = (id, f, v) => edit((d) => ({ ...d, prizes: d.prizes.map((p) => (p.id === id ? { ...p, [f]: v } : p)) }));
+  const toggleSym = (id) => edit((d) => ({ ...d, active: d.active.includes(id) ? d.active.filter((x) => x !== id) : [...d.active, id] }));
+  const allSym = () => edit((d) => ({ ...d, active: d.active.length === SYMBOLS.length ? [] : SYMBOLS.map((_, i) => i) }));
+  const addPrize = () => edit((d) => ({ ...d, prizes: [...d.prizes, { id: `p${Date.now()}`, name: '', sym: d.active[0] ?? 0, target: 1, cycle: 0, unlock: 0 }] }));
+  const toggleTableFor = (id, t) => edit((d) => ({
+    ...d,
+    prizes: d.prizes.map((p) => {
+      if (p.id !== id) return p;
+      const cur = Array.isArray(p.tables) ? p.tables : TABLE_IDS;
+      return { ...p, tables: cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t] };
+    }),
+  }));
+  // 바로 적용되는 스위치 (저장 버튼 없이 9대에 즉시 반영)
+  const togglePrizeOff = async (id) => {
+    const nextOff = !(draft.prizes.find((p) => p.id === id) || {}).off;
+    if (!(cfg.prizes || []).some((p) => p.id === id)) { showToast('새로 만든 경품은 먼저 저장해 주세요'); return; }
+    setDraft((d) => ({ ...d, prizes: d.prizes.map((p) => (p.id === id ? { ...p, off: nextOff } : p)) }));
+    if (!db) return;
+    try {
+      await setDoc(doc(db, CMD, 'config'), { prizes: (cfg.prizes || []).map((p) => (p.id === id ? { ...p, off: nextOff } : p)) }, { merge: true });
+      showToast(nextOff ? '지급 X: 이 경품은 이제 룰렛에서 나오지 않습니다' : '지급 O: 이 경품이 다시 룰렛에서 나옵니다');
+    } catch (e) { showToast(`변경 오류: ${errMsg(e)}`); }
+  };
+  // 태블릿별 개인큐 O/X: 그 태블릿에서 개인큐만 안 나오게 (다른 경품은 그대로 나옴), 저장 없이 바로 적용
+  const cuePrize = (cfg.prizes || []).find((p) => String(p.name).includes('개인큐'));
+  const toggleCueAt = async (t) => {
+    if (!cuePrize) { showToast('이름에 "개인큐"가 들어간 경품이 없습니다. 먼저 경품을 만들고 저장해 주세요'); return; }
+    const cur = Array.isArray(cuePrize.tables) ? cuePrize.tables : TABLE_IDS;
+    const next = cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t].sort((a, b) => a - b);
+    const tables = next.length === 9 ? null : next;
+    setDraft((d) => ({ ...d, prizes: d.prizes.map((p) => (p.id === cuePrize.id ? { ...p, tables } : p)) }));
+    if (!db) return;
+    try {
+      await setDoc(doc(db, CMD, 'config'), { prizes: (cfg.prizes || []).map((p) => (p.id === cuePrize.id ? { ...p, tables } : p)) }, { merge: true });
+      showToast(next.includes(t) ? `태블릿 ${t}: 개인큐 O (나올 수 있음)` : `태블릿 ${t}: 개인큐 X (개인큐만 안 나오고 다른 경품은 나옵니다)`);
+    } catch (e) { showToast(`변경 오류: ${errMsg(e)}`); }
+  };
+  const delPrize = (id) => { if (window.confirm('이 경품을 삭제할까요?')) edit((d) => ({ ...d, prizes: d.prizes.filter((p) => p.id !== id) })); };
+  const autoDist = () => edit((d) => ({
+    ...d,
+    prizes: d.prizes.map((p) => (num(p.unlock) > 0 || num(p.target) <= 0 ? p : { ...p, cycle: Math.round((num(d.totalHours, 1500) / num(p.target)) * 10) / 10 })),
+  }));
+  const save = async () => {
+    const clean = {
+      title: String(draft.title || '').trim() || '봉당구장 잭팟',
+      active: [...draft.active].map(Number).sort((a, b) => a - b),
+      matchMode: draft.matchMode === 2 ? 2 : 3,
+      totalHours: Math.max(1, num(draft.totalHours, 1500)),
+      spinSec: Math.max(4, Math.round(num(draft.spinSec, 8))),
+      prizes: draft.prizes.map((p) => ({
+        id: p.id, name: String(p.name || '').trim() || '경품', sym: Number(p.sym),
+        target: Math.max(0, Math.floor(num(p.target))), cycle: Math.max(0, num(p.cycle)), unlock: Math.max(0, num(p.unlock)),
+        tables: Array.isArray(p.tables) && p.tables.length < 9 ? [...p.tables].map(Number).sort((a, b) => a - b) : null,
+        off: !!p.off,
+      })),
+    };
+    if (!db) { showToast('로컬 모드: 저장할 수 없습니다'); return; }
+    setSaving(true);
+    try { await setDoc(doc(db, CMD, 'config'), clean, { merge: true }); setDirty(false); showToast('저장했습니다. 9대 모두에 바로 반영됩니다'); }
+    catch (e) { showToast(`저장 오류: ${errMsg(e)}`); }
+    finally { setSaving(false); }
+  };
+  const changePw = async (pin) => {
+    if (!pwFirst) { setPwFirst(pin); showToast('확인을 위해 한 번 더 입력하세요'); return; }
+    if (pin !== pwFirst) { setPwFirst(''); showToast('두 번 입력한 번호가 달라요. 처음부터 다시 입력하세요'); return; }
+    setPwFirst('');
+    if (!db) { showToast('로컬 모드: 저장할 수 없습니다'); return; }
+    try { await setDoc(doc(db, CMD, 'config'), { pwHash: await sha256(pin) }, { merge: true }); showToast('비밀번호를 변경했습니다'); }
+    catch (e) { showToast(`변경 오류: ${errMsg(e)}`); }
+  };
+
+  const hours = num(stats.secs) / 3600;
+  const totalTarget = (draft.prizes || []).reduce((a, p) => a + Math.max(0, Math.floor(num(p.target))), 0);
+  const totalWins = Object.values(stats.wins || {}).reduce((a, b) => a + b, 0);
+  const symCount = {};
+  (draft.prizes || []).forEach((p) => { symCount[p.sym] = (symCount[p.sym] || 0) + 1; });
+  const playingCount = TABLE_IDS.filter((id) => tables[id]?.status === 'playing').length;
+
+  const B = (label, onClick, cls, disabled) => h('button', { type: 'button', onClick, disabled, className: `${cls} active:scale-95 disabled:opacity-50` }, label);
+  const Title = (icon, text, desc) => h('div', null,
+    h('div', { className: 'text-xl sm:text-2xl font-black gold' }, `${icon} ${text}`),
+    desc && h('div', { className: 'text-sm mint mt-1' }, desc));
+  const base = location.origin + location.pathname;
+
+  return h('div', { className: 'min-h-screen pb-28' },
+    h(TopBar, { title: cfg.title || '봉당구장 잭팟', conn },
+      h('div', { className: 'px-3 py-1.5 rounded-full text-sm font-black', style: { border: '1.5px solid rgba(251,191,36,.7)' } },
+        h('span', { className: 'gold' }, `제 ${round}회차`), h('span', { className: 'text-slate-500' }, ' | '), h('span', { className: 'mint' }, `가동 ${playingCount}대`)),
+      onBack && B('테이블 화면', onBack, 'px-3 py-2 rounded-full bg-emerald-400 text-slate-950 text-xs font-black'),
+      B('로그아웃', logout, 'px-3 py-2 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300')),
+
+    h('div', { className: 'max-w-3xl mx-auto p-4 sm:p-6 space-y-5' },
+
+      // 요약
+      h('div', { className: 'grid grid-cols-3 gap-3' },
+        [['9대 돌린 시간 합계', `${Math.floor(hours)}시간`], ['누적 당첨', `${totalWins}회`], ['총 배정 경품', `${totalTarget}개`]].map(([k, v]) =>
+          h('div', { key: k, className: 'card p-4 text-center' }, h('div', { className: 'text-xs mint' }, k), h('div', { className: 'text-xl sm:text-2xl font-black gold mt-1' }, v)))),
+
+      // 테이블 제어
+      h('div', { className: 'card p-5 space-y-4' },
+        Title('🎱', '당구대 제어', '버튼을 누르면 해당 태블릿에 바로 적용됩니다'),
+        h('div', { className: 'grid grid-cols-3 gap-2' },
+          B('▶ 전체 시작', () => sendCmd(TABLE_IDS, 'start'), 'py-3 rounded-2xl bg-emerald-400 text-slate-950 font-black', sending),
+          B('⏸ 전체 멈춤', () => sendCmd(TABLE_IDS, 'pause'), 'py-3 rounded-2xl bg-amber-300 text-slate-950 font-black', sending),
+          B('■ 전체 종료', () => sendCmd(TABLE_IDS, 'stop'), 'py-3 rounded-2xl bg-rose-500 text-white font-black', sending)),
+        h('div', { className: 'grid grid-cols-1 sm:grid-cols-3 gap-3' }, TABLE_IDS.map((id) => {
+          const st = tables[id]?.status || 'stopped';
+          return h('div', { key: id, className: 'sub p-3 space-y-2' },
+            h('div', { className: 'flex items-center justify-between' },
+              h('span', { className: 'font-black gold' }, `태블릿 ${id}`, h('span', { className: `ml-1.5 text-xs font-bold ${slots[id] ? 'mint' : 'text-slate-500'}` }, slots[id] ? '연결됨' : '미연결')),
+              h('span', { className: `text-xs font-black px-2 py-0.5 rounded-full ${st === 'playing' ? 'bg-emerald-400 text-slate-950' : st === 'paused' ? 'bg-amber-300 text-slate-950' : 'bg-slate-700 text-slate-200'}` }, STATUS_TEXT[st])),
+            h('div', { className: 'grid grid-cols-3 gap-1.5' },
+              B('▶', () => sendCmd([id], 'start'), 'py-2 rounded-lg bg-emerald-500 text-slate-950 font-black'),
+              B('⏸', () => sendCmd([id], 'pause'), 'py-2 rounded-lg bg-amber-400 text-slate-950 font-black'),
+              B('■', () => sendCmd([id], 'stop'), 'py-2 rounded-lg bg-rose-500 text-white font-black')),
+            h(TabletTime, { info: (stats.tables || {})[id], recvAt: recvRef.current[id] }),
+            cuePrize && B(prizeAllowedAt(cuePrize, id) ? '개인큐 O' : '개인큐 X', () => toggleCueAt(id),
+              `w-full py-1.5 rounded-lg text-xs font-black ${prizeAllowedAt(cuePrize, id) ? 'bg-emerald-900 text-emerald-100' : 'bg-rose-900 text-rose-100'}`),
+            slots[id] && B('번호 해제', () => releaseSlots([id]), 'w-full py-1.5 rounded-lg bg-slate-800 text-xs font-bold text-slate-300'));
+        })),
+        h('div', { className: 'flex flex-wrap gap-2' },
+          B('전체 초기화', resetAll, 'px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 font-bold text-sm'),
+          B('새 회차 시작', newRound, 'px-4 py-2.5 rounded-xl bg-indigo-500 font-bold text-sm')),
+        h('div', { className: 'flex flex-wrap items-center gap-2' },
+          h('span', { className: 'text-sm mint font-bold' }, `연결된 태블릿 ${Object.keys(slots).length} / 9대`),
+          Object.keys(slots).length > 0 && B('전체 번호 해제', () => { if (window.confirm('모든 태블릿 번호를 해제할까요? 각 태블릿에서 다시 들어와야 합니다.')) releaseSlots(TABLE_IDS); }, 'px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold')),
+        h('div', { className: 'text-xs text-slate-400 break-all' }, `서브 태블릿도 같은 주소(${base})로 들어가 "당구대 태블릿"을 누르면 순서대로 번호가 붙습니다.`)),
+
+      // 당첨 인정 이미지
+      h('div', { className: 'card p-5 space-y-4' },
+        Title('🎯', '당첨 인정 이미지 설정', `보상을 줄 그림을 눌러 켜세요 (현재 ${draft.active.length}종 선택). 다시 바꿀 때까지 유지됩니다.`),
+        h('div', { className: 'flex gap-2 p-1.5 rounded-2xl bg-black/30 border border-slate-700' },
+          [[3, '3개 모두 일치 (기본)'], [2, '2개 이상 일치 인정']].map(([m, t]) => B(t, () => edit((d) => ({ ...d, matchMode: m })),
+            `flex-1 py-3 rounded-xl text-sm font-black ${draft.matchMode === m ? 'bg-amber-300 text-slate-950' : 'text-slate-200'}`))),
+        h('div', { className: 'flex items-center justify-between text-sm font-bold' },
+          h('span', { className: 'mint' }, `당첨 인정 심볼 (${draft.active.length} / 15개 활성)`),
+          B(draft.active.length === SYMBOLS.length ? '전체 해제' : '전체 15종 모두 선택', allSym, 'gold')),
+        h('div', { className: 'grid grid-cols-3 gap-3' }, SYMBOLS.map((s, i) => {
+          const on = draft.active.includes(i);
+          return h('button', {
+            key: i, type: 'button', onClick: () => toggleSym(i),
+            className: 'rounded-2xl py-3 flex flex-col items-center gap-2 active:scale-95',
+            style: on ? { background: '#0b4d36', border: '2px solid #fbbf24' } : { background: 'rgba(0,0,0,.25)', border: '2px solid rgba(110,231,183,.1)', opacity: 0.45 },
+          }, h('div', { className: 'h-12 flex items-center' }, h(Sym, { id: i, size: 46 })),
+            h('div', { className: `text-xs sm:text-sm font-black ${on ? 'gold' : 'text-slate-300'}` }, s.n));
+        }))),
+
+      // 경품
+      h('div', { className: 'card p-5 space-y-4' },
+        Title('🎁', '경품별 당첨 횟수 및 균등 분배', null),
+        h('div', { className: 'text-sm mint' }, '총 배정 경품: ', h('b', { className: 'gold' }, `${totalTarget}개`), ' · 누적 당첨: ', h('b', { className: 'gold' }, `${totalWins}회`)),
+        h('div', { className: 'grid grid-cols-2 gap-3' },
+          h('label', { className: 'text-xs mint font-bold space-y-1' }, '기준 시간 (9대 룰렛 돌린 시간 합계)',
+            h('input', { className: 'inp inp-gold', inputMode: 'decimal', value: draft.totalHours, onChange: (e) => edit((d) => ({ ...d, totalHours: e.target.value })) })),
+          h('label', { className: 'text-xs mint font-bold space-y-1' }, '회전 시간 (초, 결과는 3초 표시)',
+            h('input', { className: 'inp inp-gold', inputMode: 'numeric', value: draft.spinSec, onChange: (e) => edit((d) => ({ ...d, spinSec: e.target.value })) }))),
+        h('div', { className: 'flex flex-wrap gap-2' },
+          B('⚖️ 전체 균등 분배 자동 계산', autoDist, 'px-4 py-2.5 rounded-full bg-emerald-500 text-slate-950 font-black text-sm'),
+          B('+ 경품 추가', addPrize, 'px-4 py-2.5 rounded-full bg-amber-300 text-slate-950 font-black text-sm')),
+        (draft.prizes || []).map((p) => {
+          const tg = Math.max(0, Math.floor(num(p.target)));
+          const w = (stats.wins || {})[p.id] || 0;
+          const un = num(p.unlock);
+          const cyc = cycleOf(p, draft);
+          const inactive = !draft.active.includes(Number(p.sym));
+          return h('div', { key: p.id, className: 'sub p-4 space-y-3' },
+            h('div', { className: 'flex items-end gap-3' },
+              h('div', { className: 'w-16 h-16 rounded-2xl flex items-center justify-center shrink-0', style: { background: '#0b4d36', border: '1.5px solid rgba(251,191,36,.6)' } }, h(Sym, { id: Number(p.sym), size: 44 })),
+              h('label', { className: 'flex-1 text-xs mint font-bold space-y-1' }, '경품명',
+                h('input', { className: 'inp', value: p.name, placeholder: '예) 로또 1장', onChange: (e) => updPrize(p.id, 'name', e.target.value) }))),
+            h('div', { className: 'grid grid-cols-2 gap-3' },
+              h('label', { className: 'text-xs mint font-bold space-y-1' }, '당첨 이미지',
+                h('select', { className: 'inp', value: p.sym, onChange: (e) => updPrize(p.id, 'sym', Number(e.target.value)) },
+                  SYMBOLS.map((s, i) => h('option', { key: i, value: i }, `${s.n}${draft.active.includes(i) ? '' : ' (비활성)'}`)))),
+              h('label', { className: 'text-xs mint font-bold space-y-1' }, '목표 당첨 횟수 (9대 합산 최대)',
+                h('input', { className: 'inp', inputMode: 'numeric', value: p.target, onChange: (e) => updPrize(p.id, 'target', e.target.value) })),
+              h('label', { className: 'text-xs mint font-bold space-y-1' }, '균등 주기 (시간마다 1개)',
+                h('input', { className: 'inp inp-gold', inputMode: 'decimal', value: p.cycle, placeholder: '0 = 자동', onChange: (e) => updPrize(p.id, 'cycle', e.target.value) })),
+              h('label', { className: 'text-xs mint font-bold space-y-1' }, '해금 시간 (9대 합산 이 시간 전엔 안 나옴)',
+                h('input', { className: 'inp inp-gold', inputMode: 'decimal', value: p.unlock, placeholder: '0', onChange: (e) => updPrize(p.id, 'unlock', e.target.value) }))),
+            h('div', { className: 'space-y-1.5' },
+              h('div', { className: 'text-xs mint font-bold' }, '나오는 태블릿 (노란색만 이 경품이 나옴)'),
+              h('div', { className: 'flex flex-wrap gap-1.5' }, TABLE_IDS.map((t) => {
+                const on = prizeAllowedAt(p, t);
+                return h('button', { key: t, type: 'button', onClick: () => toggleTableFor(p.id, t), className: `w-10 h-10 rounded-xl text-sm font-black active:scale-95 ${on ? 'bg-amber-300 text-slate-950' : 'bg-slate-800 text-slate-500'}` }, t);
+              }))),
+            h('div', { className: 'flex items-end justify-between gap-3' },
+              h('div', { className: 'rounded-2xl px-4 py-2.5 text-sm', style: { background: 'rgba(16,185,129,.12)', border: '1px solid rgba(110,231,183,.35)' } },
+                h('div', { className: 'font-black mint' }, '당첨 현황: ', h('span', { className: 'gold' }, `${w}회`), ` / ${tg}회 (잔여 ${Math.max(0, tg - w)}회)`),
+                h('div', { className: 'text-xs text-slate-300 mt-0.5' },
+                  un > 0 ? `9대 합산 ${un}시간 돌린 뒤부터 지급` : tg > 0 ? `9대 합산 약 ${cyc.toFixed(1)}시간 돌릴 때마다 1회` : '목표 횟수를 입력하세요'),
+                p.off && h('div', { className: 'text-xs font-black text-rose-400 mt-1' }, '⛔ 지급 X: 룰렛에서 나오지 않습니다'),
+                inactive && h('div', { className: 'text-xs font-bold text-rose-400 mt-1' }, '⚠ 이 그림이 당첨 인정 심볼로 켜져 있지 않아 나오지 않습니다'),
+                symCount[p.sym] > 1 && h('div', { className: 'text-xs font-bold text-amber-300 mt-1' }, '⚠ 같은 그림을 쓰는 경품이 또 있어요')),
+              h('div', { className: 'flex flex-col gap-2 shrink-0' },
+                B(p.off ? '지급 X' : '지급 O', () => togglePrizeOff(p.id), `px-4 py-2 rounded-xl text-sm font-black ${p.off ? 'bg-rose-500 text-white' : 'bg-emerald-400 text-slate-950'}`),
+                B('삭제', () => delPrize(p.id), 'px-4 py-2 rounded-xl text-sm font-black bg-rose-900 text-rose-100', false))));
+        }),
+        h('div', { className: 'text-xs text-slate-400 leading-relaxed' },
+          '누적 가동시간은 9대가 가동한 시간을 모두 더한 값입니다. 예) 9대가 10시간 가동 = 90시간. ',
+          '경품은 주기마다 1개씩 고르게 나오고, 목표 횟수를 넘지 않습니다.')),
+
+      // 최근 당첨
+      h('div', { className: 'card p-5 space-y-3' },
+        Title('🏆', '최근 당첨 내역', null),
+        wins.length === 0 ? h('div', { className: 'text-sm text-slate-400' }, '아직 당첨 내역이 없습니다')
+          : h('div', { className: 'space-y-2 max-h-96 overflow-y-auto pr-1' }, wins.slice(0, 50).map((w) => h('div', { key: w.id, className: 'sub p-3 flex items-center gap-3' },
+            h('div', { className: 'w-12 h-12 rounded-xl bg-white/95 flex items-center justify-center shrink-0' }, h(Sym, { id: Number(w.sym), size: 36 })),
+            h('div', { className: 'min-w-0' },
+              h('div', { className: 'font-black' }, h('span', { className: 'gold' }, `태블릿 ${w.tableId} `), w.prize),
+              h('div', { className: 'text-xs mint' }, `🕒 ${new Date(w.issuedAt || 0).toLocaleTimeString('ko-KR')}`, w.hoursAt ? ` · ⏱ 누적 ${fmtHours(w.hoursAt)}` : '')))))),
+
+      // 사이트 비밀번호
+      h('div', { className: 'card p-5 space-y-3' },
+        Title('🔑', '사이트 비밀번호 변경', '모든 태블릿이 처음 들어올 때 입력하는 비밀번호입니다 (6자리 이상)'),
+        h('input', { className: 'inp', type: 'password', inputMode: 'numeric', value: curSitePw, placeholder: '현재 사이트 비밀번호', onChange: (e) => setCurSitePw(e.target.value) }),
+        h('input', { className: 'inp', type: 'password', inputMode: 'numeric', value: newSitePw, placeholder: '새 사이트 비밀번호', onChange: (e) => setNewSitePw(e.target.value) }),
+        B('사이트 비밀번호 바꾸기', changeSitePw, 'w-full py-3 rounded-xl bg-indigo-500 font-black')),
+
+      // 관리자 비밀번호
+      h('div', { className: 'card p-5' },
+        h(PinPad, {
+          title: '🔐 관리자 비밀번호(4자리) 변경',
+          sub: pwFirst ? '확인을 위해 새 비밀번호를 한 번 더 입력하세요' : '새 4자리를 입력하세요 (처음 비밀번호는 0000)',
+          onDone: changePw,
+        })),
+
+      h('div', { className: 'card p-5 space-y-2' },
+        h('div', { className: 'text-sm mint font-bold' }, '매장 이름 (화면 맨 위 제목)'),
+        h('input', { className: 'inp', value: draft.title, onChange: (e) => edit((d) => ({ ...d, title: e.target.value })) }))),
+
+    dirty && h('div', { className: 'fixed bottom-0 inset-x-0 z-40 p-3', style: { background: 'rgba(2,26,19,.95)', borderTop: '1px solid rgba(251,191,36,.5)' } },
+      h('div', { className: 'max-w-3xl mx-auto flex items-center gap-2' },
+        h('div', { className: 'flex-1 text-sm font-bold gold' }, '저장하지 않은 변경이 있어요'),
+        B('되돌리기', () => { setDraft(cfg); setDirty(false); }, 'px-4 py-3 rounded-xl bg-slate-800 font-bold text-sm'),
+        B(saving ? '저장 중...' : '저장하기', save, 'px-6 py-3 rounded-xl bg-amber-300 text-slate-950 font-black', saving))),
+
+    h(WinOverlay, { win: popup, onClose: () => setPopup(null), sub: popup ? `태블릿 ${popup.tableId} 당첨` : '' }));
+}
+
+// =====================================================================
+// 사이트 로그인
+// =====================================================================
+function AuthGate({ children }) {
+  const [user, setUser] = useState(auth ? undefined : null);
+  const [pw, setPw] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => (auth ? onAuthStateChanged(auth, (u) => setUser(u || null)) : undefined), []);
+  if (!auth || user) return children;
+  const login = async (e) => {
+    e.preventDefault();
+    if (!pw) { setErr('비밀번호를 입력하세요'); return; }
+    setBusy(true); setErr('');
+    try {
+      await signInWithEmailAndPassword(auth, STORE_EMAIL, pw);
+    } catch (e1) {
+      if (['auth/invalid-credential', 'auth/user-not-found', 'auth/invalid-login-credentials'].includes(e1?.code)) {
+        // 매장 계정이 아직 없으면 처음 입력한 비밀번호로 만듭니다 (최초 1회)
+        try { await createUserWithEmailAndPassword(auth, STORE_EMAIL, pw); }
+        catch (e2) {
+          setErr(e2?.code === 'auth/email-already-in-use' ? '비밀번호가 틀렸습니다'
+            : e2?.code === 'auth/weak-password' ? '비밀번호는 6자리 이상이어야 합니다'
+            : e2?.code === 'auth/operation-not-allowed' ? 'Firebase에서 이메일/비밀번호 로그인을 켜야 합니다'
+            : `로그인 오류: ${errMsg(e2)}`);
+        }
+      } else if (e1?.code === 'auth/wrong-password') setErr('비밀번호가 틀렸습니다');
+      else if (e1?.code === 'auth/too-many-requests') setErr('여러 번 틀려서 잠시 막혔습니다. 몇 분 뒤 다시 시도하세요');
+      else if (e1?.code === 'auth/operation-not-allowed') setErr('Firebase에서 이메일/비밀번호 로그인을 켜야 합니다');
+      else setErr(`로그인 오류: ${errMsg(e1)}`);
+    } finally { setBusy(false); }
+  };
+  return h('div', { className: 'min-h-screen' },
+    h(TopBar, { title: '봉당구장 잭팟', conn: '' }),
+    h('div', { className: 'max-w-sm mx-auto p-6 pt-12' },
+      user === undefined
+        ? h('div', { className: 'card p-8 text-center mint font-bold' }, '확인 중입니다...')
+        : h('form', { onSubmit: login, className: 'card p-6 space-y-4' },
+          h('div', { className: 'text-2xl font-black gold' }, '🔒 봉당구장 잭팟'),
+          h('div', { className: 'text-sm mint' }, '사이트 비밀번호를 입력하세요. 한 번 들어오면 이 태블릿은 기억합니다.'),
+          h('input', { id: 'site-pw', className: 'inp text-center text-2xl tracking-widest', type: 'password', inputMode: 'numeric', autoComplete: 'current-password', value: pw, onChange: (e) => { setPw(e.target.value); setErr(''); } }),
+          err && h('div', { className: 'text-sm font-bold text-rose-400' }, err),
+          h('button', { type: 'submit', disabled: busy, className: 'w-full py-4 rounded-2xl bg-amber-300 text-slate-950 text-xl font-black active:scale-95 disabled:opacity-60' }, busy ? '확인 중...' : '들어가기'))));
+}
+
+function RoleSelect({ cloud, onTable, onAdmin, claiming }) {
+  const { cfg, conn } = cloud;
+  return h('div', { className: 'min-h-screen' },
+    h(TopBar, { title: cfg.title || '봉당구장 잭팟', conn }),
+    h('div', { className: 'max-w-md mx-auto p-6 pt-10 space-y-4' },
+      h('div', { className: 'text-2xl font-black gold text-center' }, '이 태블릿을 어디에 쓰나요?'),
+      h('button', { type: 'button', onClick: onTable, disabled: claiming, className: 'w-full card p-6 text-left active:scale-95 disabled:opacity-60' },
+        h('div', { className: 'text-xl font-black text-white' }, claiming ? '연결 중...' : '🎱 당구대 태블릿 (서브)'),
+        h('div', { className: 'text-sm mint mt-1' }, '들어온 순서대로 태블릿 1, 2, 3… 번호가 붙습니다 (최대 9대)')),
+      h('button', { type: 'button', onClick: onAdmin, className: 'w-full card p-6 text-left active:scale-95' },
+        h('div', { className: 'text-xl font-black text-white' }, '🛠 관리자 (메인) 태블릿'),
+        h('div', { className: 'text-sm mint mt-1' }, '관리자 비밀번호 4자리가 필요합니다'))));
+}
+
+function Main({ route }) {
+  const [toast, showToast] = useToast();
+  const cloud = useCloud(showToast);
+  const [deviceId] = useState(() => {
+    let d = LS.get('bong_device_id');
+    if (!d) { d = `d_${Date.now()}_${rid()}`; LS.set('bong_device_id', d); }
+    return d;
+  });
+  const [role, setRoleState] = useState(() => LS.get('bong_role'));
+  const [slot, setSlotState] = useState(() => (validTable(num(LS.get('bong_slot'))) ? num(LS.get('bong_slot')) : null));
+  const [view, setView] = useState('main');
+  const [claiming, setClaiming] = useState(false);
+  const setRole = (r) => { setRoleState(r); if (r) LS.set('bong_role', r); else LS.del('bong_role'); };
+  const setSlot = (n) => { setSlotState(n); if (n) LS.set('bong_slot', String(n)); else LS.del('bong_slot'); };
+
+  // 빈 번호 중 가장 작은 번호를 이 태블릿에 배정 (최대 9대)
+  const claim = async (force = null) => {
+    if (!db) { setSlot(force || 1); setRole('table'); return; }
+    setClaiming(true);
+    try {
+      const n = await runTransaction(db, async (tx) => {
+        const ref = doc(db, CMD, 'devices');
+        const sn = await tx.get(ref);
+        const cur = { ...((sn.exists() && sn.data().slots) || {}) };
+        Object.keys(cur).forEach((k) => { if (cur[k] === deviceId) delete cur[k]; });
+        const pick = force || TABLE_IDS.find((i) => !cur[i]);
+        if (!pick) return null;
+        cur[pick] = deviceId;
+        tx.set(ref, { slots: cur });
+        return pick;
+      });
+      if (!n) { showToast('태블릿 9대가 모두 연결되어 있습니다. 관리자 화면에서 번호를 해제해 주세요'); return; }
+      setSlot(n); setRole('table'); setView('main');
+      showToast(`태블릿 ${n}(으)로 연결되었습니다`);
+    } catch (e) { showToast(`연결 오류: ${errMsg(e)}`); }
+    finally { setClaiming(false); }
+  };
+
+  useEffect(() => {
+    if (route.forceTable && !(role === 'table' && slot === route.forceTable)) claim(route.forceTable);
+    else if (route.forceRole === 'table' && !(role === 'table' && slot)) claim();
+    else if (route.forceRole === 'admin' && role !== 'admin') setRole('admin');
+  }, []);
+
+  // 관리자가 번호를 해제하면 처음 화면으로
+  useEffect(() => {
+    if (!db || role !== 'table' || !slot) return;
+    return onSnapshot(doc(db, CMD, 'devices'), { includeMetadataChanges: true }, (sn) => {
+      if (sn.metadata.fromCache) return;
+      const owner = sn.exists() ? (sn.data().slots || {})[slot] : undefined;
+      if (owner !== deviceId) {
+        setSlot(null); setRole(null); setView('main');
+        showToast('관리자가 이 태블릿의 번호를 해제했습니다');
+      }
+    }, () => {});
+  }, [role, slot, deviceId, showToast]);
+
+  let body;
+  if (role === 'table' && slot) {
+    body = h(React.Fragment, null,
+      h('div', { hidden: view !== 'main' }, h(TableView, {
+        key: slot, tableId: slot, cloud, showToast, debug: route.debug, intervalOverride: route.interval,
+        onAdmin: () => { SS.set('bong_admin', '1'); setView('admin'); },
+      })),
+      view === 'admin' && h(AdminGate, { cloud, showToast, onBack: () => setView('main') }));
+  } else if (role === 'admin') {
+    body = h(AdminGate, { cloud, showToast, onExit: () => { SS.del('bong_admin'); setRole(null); } });
+  } else {
+    body = h(RoleSelect, { cloud, claiming, onTable: () => claim(), onAdmin: () => setRole('admin') });
+  }
+  const lost = useLost(cloud.conn);
+  return h(React.Fragment, null,
+    h(LostBanner, { lost }),
+    toast && h('div', { className: 'fixed top-16 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-xl bg-amber-300 text-slate-950 font-bold text-sm shadow-lg max-w-[90vw] text-center' }, toast),
+    !db && h('div', { className: 'p-3 bg-rose-600 text-white text-sm font-bold text-center' }, '⚠ Firebase에 연결하지 못했습니다. 태블릿끼리 연동되지 않습니다.'),
+    body);
+}
+
+function App() {
+  const [route] = useState(() => {
+    const p = new URLSearchParams(location.search);
+    const t = Number(p.get('table'));
+    return {
+      forceRole: window.BONG_ROLE || null, // main.html = 관리자 전용, sub.html = 당구대 태블릿 전용
+      forceTable: validTable(t) ? t : null,
+      debug: p.get('debug') === '1',
+      interval: Math.max(0, Math.floor(num(p.get('interval')))) || 0,
+    };
+  });
+  return h(AuthGate, null, h(Main, { route }));
+}
+
+createRoot(document.getElementById('root')).render(h(App));
+</script>
+</body>
+</html>
