@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>봉당구장 룰렛 제어 센터</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+<div id="root"></div>
+<script type="module">
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'https://esm.sh/react@18.3.1';
+import { createRoot } from 'https://esm.sh/react-dom@18.3.1/client?deps=react@18.3.1';
+import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import {
+  initializeFirestore, doc, collection, query, where, setDoc, onSnapshot,
+  writeBatch, runTransaction, serverTimestamp,
+} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+
+const h = React.createElement;
+
+// ★ Firebase 콘솔 > 프로젝트 설정 > 내 앱 에서 복사해서 아래 3개를 꼭 바꿔주세요
+const FIREBASE_CONFIG = {
+  apiKey: 'YOUR_API_KEY',
+  authDomain: 'bong-c8cce.firebaseapp.com',
+  projectId: 'bong-c8cce',
+  storageBucket: 'bong-c8cce.firebasestorage.app',
+  messagingSenderId: 'YOUR_SENDER_ID',
+  appId: 'YOUR_APP_ID',
+};
+
+const CMD = 'bongRouletteCommands'; // table_1~9, event_state
+const WINS = 'bongRouletteWins';    // 당첨 1건 = 문서 1개
+const TABLE_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+const INITIAL_TABLES = TABLE_IDS.map((id) => ({
+  id, status: 'stopped', sessionSeconds: 0, totalSeconds: 0, blockWin: false, controlUpdatedAt: 0,
+}));
+const STORAGE_KEYS = { round: 'bong_event_round_v1', bonus: 'bong_daily_bonus_v1' };
+
+// Firestore는 앱 전체에서 1번만 초기화 (태블릿 와이파이 환경 대비 long-polling 자동감지)
+let db = null;
+if (FIREBASE_CONFIG.apiKey && !FIREBASE_CONFIG.apiKey.startsWith('YOUR_')) {
+  try {
+    const app = getApps()[0] || initializeApp(FIREBASE_CONFIG);
+    db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  } catch (e) { console.error('Firebase init 실패', e); }
+}
+
+const formatSeconds = (sec = 0) => {
+  const s = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+const rid = () => Math.random().toString(36).slice(2, 8);
+const errMsg = (e) => e?.code || e?.message || 'unknown';
+
+function reduceTable(t, action, at, extra = {}) {
+  if (action === 'start')
+    return { ...t, status: 'playing', controlUpdatedAt: at, sessionSeconds: t.status === 'stopped' ? 0 : t.sessionSeconds || 0 };
+  if (action === 'pause') return { ...t, status: 'paused', controlUpdatedAt: at };
+  if (action === 'stop') return { ...t, status: 'stopped', sessionSeconds: 0, controlUpdatedAt: at };
+  if (action === 'set_block_win') return { ...t, blockWin: Boolean(extra.blockWin), controlUpdatedAt: at };
+  return t;
+}
+function makeCmd(tableId, action, extra = {}) {
+  const issuedAt = Date.now();
+  return { tableId, action, cmdId: `${issuedAt}_${rid()}`, issuedAt, serverTime: serverTimestamp(), ...extra };
+}
+
+function App() {
+  const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const rawTable = Number(params.get('table'));
+  const isTableMode = Number.isInteger(rawTable) && rawTable >= 1 && rawTable <= 9;
+  const selectedTableId = isTableMode ? rawTable : 1;
+  const debug = params.get('debug') === '1';
+
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(!isTableMode);
+  const [pinInput, setPinInput] = useState('');
+  const [cloudStatus, setCloudStatus] = useState(db ? '연결 확인중' : '로컬 모드');
+  const [lastSyncTime, setLastSyncTime] = useState('-');
+  const [toast, setToast] = useState('');
+  const [tables, setTables] = useState(INITIAL_TABLES);
+  const [eventRound, setEventRound] = useState(() => {
+    const saved = Number(localStorage.getItem(STORAGE_KEYS.round));
+    return Number.isFinite(saved) && saved >= 1 ? saved : 1;
+  });
+  const [winHistory, setWinHistory] = useState([]);
+  const [activeWin, setActiveWin] = useState(null);
+  const [isSendingAll, setIsSendingAll] = useState(false);
+
+  const lastTableCmdIdRef = useRef(null);
+  const lastEventCmdIdRef = useRef(null);
+  const hasSeededEventCmdRef = useRef(false);
+  const spinCycleRef = useRef({ phase: 'idle', pendingWinPayload: null, pendingWinQueue: [] });
+  const winHistoryRef = useRef([]);
+  const grandCueRef = useRef(null);
+  const toastTimer = useRef(null);
+  winHistoryRef.current = winHistory;
+
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), 3500);
+  }, []);
+  const markSync = useCallback(() => setLastSyncTime(new Date().toLocaleTimeString('ko-KR')), []);
+  const resetCycle = () => {
+    spinCycleRef.current = { phase: 'idle', pendingWinPayload: null, pendingWinQueue: [] };
+  };
+
+  // 세션 타이머
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setTables((prev) => prev.map((t) =>
+        t.status === 'playing'
+          ? { ...t, sessionSeconds: (t.sessionSeconds || 0) + 1, totalSeconds: (t.totalSeconds || 0) + 1 }
+          : t));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // ---------- 관리자: 개별 명령 ----------
+  const sendTableCommand = useCallback(async (tableId, action, extra = {}) => {
+    const cmd = makeCmd(tableId, action, extra);
+    setTables((prev) => prev.map((t) => (t.id === tableId ? reduceTable(t, action, cmd.issuedAt, extra) : t)));
+    if (!db) { showToast('로컬 모드: 서비스 태블릿에 전달되지 않습니다 (Firebase 설정 필요)'); return; }
+    try {
+      await setDoc(doc(db, CMD, `table_${tableId}`), cmd);
+      setCloudStatus('실시간 연결됨'); markSync();
+    } catch (err) {
+      setCloudStatus('연결 주의');
+      showToast(`전송 오류 (${tableId}번): ${errMsg(err)}`);
+    }
+  }, [showToast, markSync]);
+
+  // ---------- 관리자: 1~9번 전체 (batch 1회로 한 번에 전송) ----------
+  const sendAllTableCommands = useCallback(async (action) => {
+    if (isSendingAll) return;
+    setIsSendingAll(true);
+    if (action === 'stop') { resetCycle(); setActiveWin(null); }
+    const at = Date.now();
+    setTables((prev) => prev.map((t) => reduceTable(t, action, at)));
+    try {
+      if (!db) { showToast('로컬 모드: 서비스 태블릿에 전달되지 않습니다 (Firebase 설정 필요)'); return; }
+      const batch = writeBatch(db);
+      TABLE_IDS.forEach((id) => batch.set(doc(db, CMD, `table_${id}`), makeCmd(id, action)));
+      await batch.commit();
+      setCloudStatus('실시간 연결됨'); markSync();
+      showToast({
+        start: '1~9번 전체 당구대가 가동 시작되었습니다.',
+        pause: '1~9번 전체 당구대가 일시정지되었습니다.',
+        stop: '1~9번 전체 당구대가 이용 종료되었습니다.',
+      }[action] || '전체 명령을 전송했습니다.');
+    } catch (err) {
+      setCloudStatus('연결 주의');
+      showToast(`전체 전송 실패: ${errMsg(err)} — 다시 눌러주세요.`);
+    } finally {
+      setTimeout(() => setIsSendingAll(false), 500);
+    }
+  }, [isSendingAll, showToast, markSync]);
+
+  // ---------- 전역 이벤트 (초기화 / 새회차) ----------
+  const performEventReset = useCallback(async ({ action, nextRound, reason = 'manual', sourceTableId = null, guardRound = null }) => {
+    const issuedAt = Date.now();
+    const cmdId = `evt_${issuedAt}_${rid()}`;
+    if (db) {
+      const evtRef = doc(db, CMD, 'event_state');
+      const payload = { action, reason, sourceTableId, eventRound: nextRound, cmdId, issuedAt, serverTime: serverTimestamp() };
+      lastEventCmdIdRef.current = cmdId; // 내가 쓴 명령을 내가 다시 처리하지 않도록
+      if (guardRound !== null) {
+        // 개인큐 자동전환: 이미 다른 화면이 회차를 넘겼다면 중복 실행 방지
+        const ok = await runTransaction(db, async (tx) => {
+          const s = await tx.get(evtRef);
+          const cur = s.exists() && typeof s.data().eventRound === 'number' ? s.data().eventRound : guardRound;
+          if (cur !== guardRound) return false;
+          tx.set(evtRef, payload);
+          return true;
+        });
+        if (!ok) return false;
+      } else {
+        await setDoc(evtRef, payload);
+      }
+      const batch = writeBatch(db);
+      TABLE_IDS.forEach((id) => batch.set(doc(db, CMD, `table_${id}`), {
+        tableId: id, action: 'stop', cmdId: `${cmdId}_t${id}`, issuedAt, serverTime: serverTimestamp(),
+      }));
+      if (action === 'reset_all') winHistoryRef.current.forEach((w) => batch.delete(doc(db, WINS, w.id)));
+      await batch.commit();
+      markSync();
+    }
+    setActiveWin(null);
+    resetCycle();
+    setTables(INITIAL_TABLES);
+    setWinHistory([]);
+    setEventRound(nextRound);
+    localStorage.setItem(STORAGE_KEYS.round, String(nextRound));
+    localStorage.removeItem(STORAGE_KEYS.bonus);
+    return true;
+  }, [markSync]);
+
+  const handleResetAll = useCallback(async () => {
+    try {
+      await performEventReset({ action: 'reset_all', nextRound: eventRound });
+      showToast('전체 이용시간과 당첨 내역이 초기화되었습니다.');
+    } catch (err) { showToast(`초기화 동기화 오류: ${errMsg(err)}`); }
+  }, [eventRound, performEventReset, showToast]);
+
+  const handleStartNewRound = useCallback(async () => {
+    const nextRound = eventRound + 1;
+    try {
+      await performEventReset({ action: 'new_round', nextRound });
+      showToast(`제 ${nextRound}회차 새 이벤트가 시작되었습니다.`);
+    } catch (err) { showToast(`회차 전환 동기화 오류: ${errMsg(err)}`); }
+  }, [eventRound, performEventReset, showToast]);
+
+  const handleGrandCueWinComplete = useCallback(async (win) => {
+    const nextRound = eventRound + 1;
+    try {
+      const ok = await performEventReset({
+        action: 'new_round', nextRound, reason: 'grand_cue_win',
+        sourceTableId: win?.tableId ?? null, guardRound: eventRound,
+      });
+      if (ok) showToast(`개인큐 당첨! 제 ${nextRound}회차로 자동 전환되었습니다.`);
+    } catch (err) { showToast(`자동 회차 전환 오류: ${errMsg(err)}`); }
+  }, [eventRound, performEventReset, showToast]);
+  grandCueRef.current = handleGrandCueWinComplete;
+
+  // ---------- 당구대 태블릿: 당첨 보고 (룰렛 코드에서 window.reportBongWin('개인큐') 호출) ----------
+  const reportWin = useCallback(async (prize) => {
+    const issuedAt = Date.now();
+    const win = { tableId: selectedTableId, prize, round: eventRound, issuedAt };
+    setActiveWin(win);
+    if (!db) { showToast('로컬 모드: 당첨 내역이 메인에 전달되지 않습니다'); return; }
+    try {
+      await setDoc(doc(db, WINS, `r${eventRound}_t${selectedTableId}_${issuedAt}`), { ...win, serverTime: serverTimestamp() });
+      markSync();
+    } catch (err) {
+      setCloudStatus('연결 주의');
+      showToast(`당첨 전송 오류: ${errMsg(err)}`);
+    }
+  }, [selectedTableId, eventRound, showToast, markSync]);
+  useEffect(() => { window.reportBongWin = reportWin; }, [reportWin]);
+
+  // ---------- 당구대 태블릿: 내 명령 문서 구독 (폴링 제거, 실시간만) ----------
+  useEffect(() => {
+    if (!isTableMode || !db) return;
+    let seeded = false;
+    const unsub = onSnapshot(
+      doc(db, CMD, `table_${selectedTableId}`),
+      (snap) => {
+        setCloudStatus(snap.metadata.fromCache ? '연결 확인중' : '실시간 연결됨');
+        const cmd = snap.exists() ? snap.data({ serverTimestamps: 'estimate' }) : null;
+        // 첫 스냅샷은 기준점으로만 사용 → 켜자마자 자동 회전 방지 (기기 시계 차이와 무관)
+        if (!seeded) { seeded = true; lastTableCmdIdRef.current = cmd?.cmdId || null; return; }
+        if (!cmd?.cmdId || cmd.cmdId === lastTableCmdIdRef.current) return;
+        lastTableCmdIdRef.current = cmd.cmdId;
+        markSync();
+        if (cmd.action === 'start') { spinCycleRef.current.phase = 'spinning'; setActiveWin(null); }
+        if (cmd.action === 'pause') spinCycleRef.current.phase = 'idle';
+        if (cmd.action === 'stop') { spinCycleRef.current.phase = 'idle'; setActiveWin(null); }
+        setTables((prev) => prev.map((t) =>
+          t.id === selectedTableId ? reduceTable(t, cmd.action, Date.now(), { blockWin: cmd.blockWin }) : t));
+      },
+      (err) => { setCloudStatus('연결 주의'); showToast(`table_${selectedTableId} 수신실패 [${err?.code || 'no-code'}]`); }
+    );
+    return unsub;
+  }, [isTableMode, selectedTableId, showToast, markSync]);
+
+  // ---------- 전역 event_state 구독 (폴링 제거) ----------
+  useEffect(() => {
+    if (!db) return;
+    const unsub = onSnapshot(
+      doc(db, CMD, 'event_state'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const evt = snap.data();
+        if (!evt?.cmdId) return;
+        if (!hasSeededEventCmdRef.current) {
+          hasSeededEventCmdRef.current = true;
+          lastEventCmdIdRef.current = evt.cmdId;
+          if (typeof evt.eventRound === 'number') {
+            setEventRound(evt.eventRound);
+            localStorage.setItem(STORAGE_KEYS.round, String(evt.eventRound));
+          }
+          return;
+        }
+        if (evt.cmdId === lastEventCmdIdRef.current) return;
+        lastEventCmdIdRef.current = evt.cmdId;
+        setActiveWin(null);
+        resetCycle();
+        setTables(INITIAL_TABLES);
+        setWinHistory([]);
+        localStorage.removeItem(STORAGE_KEYS.bonus);
+        markSync();
+        if (typeof evt.eventRound === 'number') {
+          setEventRound(evt.eventRound);
+          localStorage.setItem(STORAGE_KEYS.round, String(evt.eventRound));
+        }
+        showToast(evt.action === 'new_round'
+          ? (evt.reason === 'grand_cue_win'
+            ? `개인큐 당첨으로 제 ${evt.eventRound || ''}회차가 시작되었습니다.`
+            : `제 ${evt.eventRound || ''}회차 새 이벤트가 시작되었습니다.`)
+          : '관리자가 전체 이용시간과 당첨 내역을 초기화했습니다.');
+      },
+      (err) => showToast(`event_state 수신실패 [${err?.code || 'no-code'}]`)
+    );
+    return unsub;
+  }, [showToast, markSync]);
+
+  // ---------- 관리자: 9대 전체 당첨 내역 실시간 수신 ----------
+  useEffect(() => {
+    if (!db || isTableMode) return;
+    let first = true;
+    const q = query(collection(db, WINS), where('round', '==', eventRound));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => {
+          const x = d.data({ serverTimestamps: 'estimate' });
+          return { id: d.id, ...x, at: x.serverTime?.toMillis?.() ?? x.issuedAt ?? 0 };
+        }).sort((a, b) => b.at - a.at);
+        setWinHistory(list);
+        if (!first) {
+          snap.docChanges().forEach((c) => {
+            if (c.type !== 'added') return;
+            const w = { id: c.doc.id, ...c.doc.data() };
+            setActiveWin(w);
+            showToast(`${w.tableId}번 당구대 당첨: ${w.prize}`);
+            if (w.prize === '개인큐') grandCueRef.current?.(w);
+          });
+        }
+        first = false;
+      },
+      (err) => showToast(`당첨내역 수신실패 [${err?.code || 'no-code'}]`)
+    );
+    return unsub;
+  }, [isTableMode, eventRound, showToast]);
+
+  const currentTable = tables.find((t) => t.id === selectedTableId) || tables[0];
+  const btn = (label, onClick, cls, disabled) =>
+    h('button', { type: 'button', onClick, disabled, className: `${cls} disabled:opacity-50` }, label);
+  const statusText = { playing: '가동중', paused: '일시정지', stopped: '이용 종료' };
+
+  return h('div', { className: 'max-w-6xl mx-auto p-4 sm:p-6 space-y-5' },
+    toast && h('div', {
+      className: 'fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-amber-300 text-slate-950 font-bold text-sm shadow-lg',
+    }, toast),
+
+    activeWin && h('div', {
+      className: 'fixed inset-0 z-40 flex items-center justify-center bg-black/70',
+      onClick: () => setActiveWin(null),
+    }, h('div', { className: 'p-10 rounded-3xl bg-amber-300 text-slate-950 text-center space-y-2' },
+      h('div', { className: 'text-2xl font-black' }, '🎉 당첨!'),
+      h('div', { className: 'text-5xl font-black' }, activeWin.prize),
+      h('div', { className: 'text-lg font-bold' }, `${activeWin.tableId}번 당구대`),
+      h('div', { className: 'text-xs' }, '화면을 누르면 닫힙니다'))),
+
+    !db && h('div', { className: 'p-3 rounded-xl bg-rose-600 text-white text-sm font-bold' },
+      '⚠ Firebase 설정이 비어 있어 로컬 모드입니다. 태블릿끼리 연결되지 않습니다. FIREBASE_CONFIG의 apiKey / messagingSenderId / appId를 입력하세요.'),
+
+    h('header', { className: 'flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-slate-900 border border-slate-800' },
+      h('div', null,
+        h('h1', { className: 'text-lg sm:text-xl font-black' }, '봉당구장 룰렛 제어 센터'),
+        h('div', { className: 'flex items-center gap-2 text-xs text-slate-400 mt-1' },
+          h('span', { className: `inline-block w-2.5 h-2.5 rounded-full ${cloudStatus === '실시간 연결됨' ? 'bg-emerald-400' : 'bg-amber-400'}` }),
+          h('span', null, `${cloudStatus} · 제 ${eventRound}회차 · 동기화 ${lastSyncTime}`))),
+      h('div', { className: 'flex flex-wrap items-center gap-2' },
+        h('a', { href: '?', className: `px-3 py-2 rounded-xl text-xs font-bold ${!isTableMode ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-300'}` }, '관리자'),
+        ...TABLE_IDS.map((id) => h('a', {
+          key: id, href: `?table=${id}`,
+          className: `px-2.5 py-2 rounded-xl text-xs font-bold ${isTableMode && selectedTableId === id ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-slate-300'}`,
+        }, `${id}번`)))),
+
+    isTableMode
+      ? h('section', { className: 'p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-5' },
+          h('div', { className: 'flex items-center justify-between' },
+            h('h2', { className: 'text-2xl font-black' }, `${selectedTableId}번 당구대 태블릿`),
+            h('span', {
+              className: `px-3 py-1 rounded-full text-sm font-black ${currentTable.status === 'playing' ? 'bg-emerald-400 text-slate-950' : currentTable.status === 'paused' ? 'bg-amber-300 text-slate-950' : 'bg-slate-700 text-slate-200'}`,
+            }, statusText[currentTable.status])),
+          h('div', { className: 'p-10 rounded-2xl bg-slate-950 border border-slate-800 text-center space-y-3' },
+            h('div', { className: 'text-5xl font-black tracking-tight' }, currentTable.status === 'playing' ? '룰렛 회전 중' : '대기 화면'),
+            h('div', { className: 'text-slate-400 text-sm' }, `현재 세션 ${formatSeconds(currentTable.sessionSeconds)} · 누적 ${formatSeconds(currentTable.totalSeconds)}`)),
+          debug && h('div', { className: 'flex gap-2' },
+            btn('당첨 테스트 (일반)', () => reportWin('커피쿠폰'), 'px-4 py-2 rounded-xl bg-slate-700 text-xs font-bold'),
+            btn('당첨 테스트 (개인큐)', () => reportWin('개인큐'), 'px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black')))
+      : h('section', { className: 'space-y-4' },
+          !isAdminUnlocked
+            ? h('div', { className: 'p-6 rounded-2xl bg-slate-900 border border-slate-800 flex gap-2' },
+                h('input', {
+                  type: 'password', value: pinInput, onChange: (e) => setPinInput(e.target.value),
+                  placeholder: 'PIN (0000)', className: 'px-3 py-2 rounded-xl bg-slate-800 text-white',
+                }),
+                btn('잠금 해제', () => (pinInput === '0000' ? setIsAdminUnlocked(true) : showToast('PIN이 일치하지 않습니다.')), 'px-4 py-2 rounded-xl bg-indigo-500 font-bold'))
+            : h(React.Fragment, null,
+                h('div', { className: 'flex flex-wrap items-center justify-between gap-2 p-4 rounded-2xl bg-slate-900 border border-slate-800' },
+                  h('div', { className: 'flex flex-wrap gap-2' },
+                    btn('▶ 전체 시작', () => sendAllTableCommands('start'), 'px-4 py-2.5 rounded-xl bg-emerald-400 text-slate-950 font-black text-sm', isSendingAll),
+                    btn('⏸ 전체 멈춤', () => sendAllTableCommands('pause'), 'px-4 py-2.5 rounded-xl bg-amber-300 text-slate-950 font-black text-sm', isSendingAll),
+                    btn('↻ 전체 종료', () => sendAllTableCommands('stop'), 'px-4 py-2.5 rounded-xl bg-rose-500 text-white font-black text-sm', isSendingAll)),
+                  h('div', { className: 'flex flex-wrap gap-2' },
+                    btn('전체 초기화', handleResetAll, 'px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold text-xs'),
+                    btn('새회차 시작', handleStartNewRound, 'px-3.5 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 font-bold text-xs'),
+                    btn('개인큐 당첨 테스트', () => handleGrandCueWinComplete({ tableId: 1, prize: '개인큐' }), 'px-3.5 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-black text-xs'))),
+
+                h('div', { className: 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3' },
+                  tables.map((t) => h('div', { key: t.id, className: 'p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3' },
+                    h('div', { className: 'flex items-center justify-between' },
+                      h('span', { className: 'font-black text-base' }, `${t.id}번 당구대`),
+                      h('span', { className: 'text-xs px-2 py-0.5 rounded bg-slate-800' }, `${t.status} · ${formatSeconds(t.sessionSeconds)}`)),
+                    h('div', { className: 'grid grid-cols-3 gap-2' },
+                      btn('▶ 시작', () => sendTableCommand(t.id, 'start'), 'py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs'),
+                      btn('⏸ 멈춤', () => sendTableCommand(t.id, 'pause'), 'py-2 rounded-lg bg-amber-400 text-slate-950 font-bold text-xs'),
+                      btn('↻ 종료', () => sendTableCommand(t.id, 'stop'), 'py-2 rounded-lg bg-rose-500 text-white font-bold text-xs'))))),
+
+                h('div', { className: 'p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2' },
+                  h('div', { className: 'font-black text-sm' }, `제 ${eventRound}회차 당첨 내역 (${winHistory.length}건)`),
+                  winHistory.length === 0
+                    ? h('div', { className: 'text-xs text-slate-500' }, '아직 당첨 내역이 없습니다.')
+                    : h('ul', { className: 'space-y-1' }, winHistory.map((w) =>
+                        h('li', { key: w.id, className: 'flex justify-between text-sm px-3 py-2 rounded-lg bg-slate-800' },
+                          h('span', { className: 'font-bold' }, `${w.tableId}번 · ${w.prize}`),
+                          h('span', { className: 'text-slate-400 text-xs' }, new Date(w.at).toLocaleTimeString('ko-KR')))))))));
+}
+
+createRoot(document.getElementById('root')).render(h(App));
+</script>
+</body>
+</html>
