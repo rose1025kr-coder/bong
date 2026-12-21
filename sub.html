@@ -7,6 +7,8 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <title>봉당구장 잭팟 태블릿</title>
 <script>window.BONG_ROLE = 'table';</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
   html, body { min-height: 100%; }
@@ -23,6 +25,8 @@
   @keyframes glow { 0%,100% { box-shadow: 0 0 20px rgba(251,191,36,.35) } 50% { box-shadow: 0 0 45px rgba(251,191,36,.8) } }
   .glow { animation: glow 1.2s ease-in-out infinite; }
   button { -webkit-tap-highlight-color: transparent; }
+  .jp-title { font-family: 'Black Han Sans', 'Pretendard', sans-serif; line-height: 1.05; letter-spacing: .01em; background: linear-gradient(180deg, #fff7c2 0%, #fcd34d 45%, #f59e0b 75%, #d97706 100%); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 3px 0 #7c2d12) drop-shadow(0 0 16px rgba(251,191,36,.45)); white-space: nowrap; }
+  .jp-pill { border: 2px solid #fbbf24; color: #fde68a; background: rgba(0,0,0,.35); box-shadow: 0 0 14px rgba(251,191,36,.35); letter-spacing: .22em; white-space: nowrap; }
   @keyframes winpulse { 0%,100% { transform: scale(1); opacity: 1; text-shadow: 0 0 10px rgba(251,191,36,.6); } 50% { transform: scale(1.16); opacity: .72; text-shadow: 0 0 28px #fde68a, 0 0 56px #f59e0b; } }
   .winpulse { display: inline-block; animation: winpulse .75s ease-in-out infinite; }
   @keyframes idlepulse { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
@@ -364,6 +368,29 @@ function LostBanner({ lost }) {
     h('div', { className: 'text-sm sm:text-base font-bold mt-1' }, '와이파이를 확인해 주세요. 다시 연결될 때까지 당첨이 나오지 않고, 관리자 명령도 전달되지 않습니다.'));
 }
 
+// 전체화면 켜기/끄기 버튼 (메인용)
+function FullBtn({ showToast }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const f = () => setOn(!!(document.fullscreenElement || document.webkitFullscreenElement));
+    document.addEventListener('fullscreenchange', f); document.addEventListener('webkitfullscreenchange', f);
+    return () => { document.removeEventListener('fullscreenchange', f); document.removeEventListener('webkitfullscreenchange', f); };
+  }, []);
+  const msg = 'Safari는 공유 버튼 > 홈 화면에 추가로 전체화면처럼 쓸 수 있어요';
+  const go = () => {
+    const d = document, el = d.documentElement;
+    if (d.fullscreenElement || d.webkitFullscreenElement) {
+      const x = d.exitFullscreen || d.webkitExitFullscreen;
+      try { const r = x && x.call(d); if (r && r.catch) r.catch(() => {}); } catch {}
+      return;
+    }
+    const f = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!f) { showToast(msg); return; }
+    try { const r = f.call(el); if (r && r.catch) r.catch(() => showToast(msg)); } catch { showToast(msg); }
+  };
+  return h('button', { type: 'button', onClick: go, 'aria-label': on ? '전체화면 끝내기' : '전체화면', className: 'w-10 h-10 rounded-full bg-slate-900 border border-slate-700 text-lg text-slate-300 shrink-0' }, on ? '✕' : '⛶');
+}
+
 function TopBar({ title, conn, children }) {
   return h('div', { className: 'sticky top-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-5 py-3', style: { background: 'rgba(2,26,19,.92)', borderBottom: '1px solid rgba(251,191,36,.35)', backdropFilter: 'blur(6px)' } },
     h('div', { className: 'flex items-center gap-2 min-w-0' },
@@ -421,6 +448,25 @@ const Reels = React.memo(function Reels({ pos, phase, cell, frozen }) {
       h('div', { className: 'pointer-events-none absolute inset-0', style: { position: 'absolute', inset: 0, pointerEvents: 'none', background: 'linear-gradient(rgba(0,0,0,.28),transparent 28%,transparent 72%,rgba(0,0,0,.28))' } }));
   }));
 });
+
+// 당구 치는 사람 그림 (제목 양옆)
+function Player({ flip, width }) {
+  return h('svg', { viewBox: '0 0 200 120', width, height: width * 0.6, 'aria-hidden': 'true', style: { transform: flip ? 'scaleX(-1)' : 'none', flexShrink: 0 } },
+    h('rect', { x: 0, y: 72, width: 200, height: 46, fill: '#0f9d6b' }),
+    h('rect', { x: 0, y: 72, width: 200, height: 8, fill: '#15803d' }),
+    h('rect', { x: 0, y: 116, width: 200, height: 4, fill: '#facc15' }),
+    h('path', { d: 'M10 74 Q20 36 52 34 Q82 36 102 70 L96 76 L14 82 Z', fill: '#0b1530', stroke: '#facc15', strokeWidth: 3 }),
+    h('path', { d: 'M44 36 L52 50 L60 36 Z', fill: '#fff' }), h('path', { d: 'M49 40 L52 47 L55 40 Z', fill: '#dc2626' }),
+    h('circle', { cx: 50, cy: 22, r: 18, fill: '#fde68a', stroke: '#b45309', strokeWidth: 2.5 }),
+    h('path', { d: 'M33 18 Q50 4 67 18', stroke: '#b45309', strokeWidth: 3, fill: 'none' }),
+    h('line', { x1: 0, y1: 50, x2: 190, y2: 76, stroke: '#7c2d12', strokeWidth: 6, strokeLinecap: 'round' }),
+    h('line', { x1: 40, y1: 55, x2: 190, y2: 76, stroke: '#fde68a', strokeWidth: 4, strokeLinecap: 'round' }),
+    h('circle', { cx: 40, cy: 56, r: 6, fill: '#fde68a', stroke: '#b45309', strokeWidth: 1.5 }),
+    h('circle', { cx: 120, cy: 66, r: 5, fill: '#38bdf8' }),
+    h('circle', { cx: 190, cy: 80, r: 8, fill: '#fff', stroke: '#94a3b8', strokeWidth: 1.5 }),
+    h('circle', { cx: 160, cy: 98, r: 8, fill: '#facc15', stroke: '#a16207', strokeWidth: 1.5 }),
+    h('circle', { cx: 199, cy: 96, r: 8, fill: '#dc2626' }));
+}
 
 // 받침에 따라 '이/가'
 const josa = (w) => {
@@ -716,14 +762,21 @@ function TableView({ tableId, cloud, showToast, debug, intervalOverride, onAdmin
   const paused = status === 'paused';
   const ended = evt?.action === 'ended' && evt?.eventRound === round;
 
-  const titleEl = h('div', { className: `${land ? 'text-xl' : 'text-2xl sm:text-3xl'} font-black gold` }, '🎰 봉당구장 잭팟');
+  const titleSize = Math.round(land ? Math.min(66, vp.h * 0.075, vp.w * 0.05) : Math.min(84, vp.w * 0.085));
+  const showPlayers = vp.w >= 700;
+  const titleEl = h('div', { className: 'w-full flex items-center justify-center', style: { gap: Math.round(vp.w * 0.025) } },
+    showPlayers && h(Player, { width: Math.round(titleSize * 2.4) }),
+    h('div', { className: 'flex flex-col items-center gap-2 min-w-0' },
+      h('div', { className: 'jp-pill px-5 py-1 rounded-full font-black', style: { fontSize: Math.max(11, Math.round(titleSize * 0.26)) } }, '✦ BONG BILLIARDS JACKPOT EVENT ✦'),
+      h('div', { className: 'jp-title', style: { fontSize: titleSize } }, '봉당구장 잭팟')),
+    showPlayers && h(Player, { width: Math.round(titleSize * 2.4), flip: true }));
   const reelsBox = h('div', { className: 'relative', style: { position: 'relative' } },
     h('div', { style: { filter: paused ? 'blur(4px) brightness(.65)' : 'none' } }, h(Reels, { pos, phase, cell, frozen: paused })),
     paused && h('div', { style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' } },
       h('div', { className: 'px-8 py-4 rounded-3xl font-black', style: { fontSize: Math.max(34, cell * 0.42), background: 'rgba(0,0,0,.55)', color: '#fde68a', border: '3px solid #fbbf24' } }, '⏸ 일시정지')));
   const panel = [
-    h('div', { key: 'l', className: `${land ? 'text-3xl' : 'text-2xl sm:text-4xl'} font-black ${msg.includes('당첨') ? 'gold' : 'text-white'}` }, msg.includes('당첨') ? h('span', { className: 'winpulse' }, label) : label),
-    status === 'playing' && phase === 'spin' && h('div', { key: 'c', className: 'text-base sm:text-lg font-bold mint' }, `${left}초 뒤 멈춥니다`),
+    h('div', { key: 'l', className: `${land ? 'text-3xl' : 'text-2xl sm:text-4xl'} font-black ${msg.includes('당첨') ? 'gold' : 'text-white'}` }, msg.includes('당첨') ? h('span', { className: 'winpulse' }, label) : label, land && status === 'playing' && phase === 'spin' && h('span', { className: 'text-xl font-bold mint ml-3' }, `${left}초 뒤 멈춥니다`)),
+    status === 'playing' && phase === 'spin' && !land && h('div', { key: 'c', className: 'text-base sm:text-lg font-bold mint' }, `${left}초 뒤 멈춥니다`),
     h('div', { key: 'row', className: land ? 'flex items-stretch justify-center gap-3 w-full' : 'flex flex-col items-center gap-4 w-full' },
     h('div', { className: `sub py-2.5 ${land ? 'px-8' : 'w-full max-w-sm'}` }, h('div', { className: 'text-xs mint' }, '이번 게임 시간'), h('div', { className: 'text-2xl font-black gold' }, fmtDur(sec))),
     status !== 'stopped' && h('div', { className: `grid grid-cols-2 gap-3 ${land ? 'w-[26rem]' : 'w-full max-w-sm'}` },
@@ -734,7 +787,7 @@ function TableView({ tableId, cloud, showToast, debug, intervalOverride, onAdmin
         type: 'button', onClick: () => { if (endArm) { setEndArm(false); sendSelf('stop'); } else setEndArm(true); },
         className: `py-3 rounded-2xl font-black active:scale-95 ${endArm ? 'bg-rose-500 text-white' : 'bg-rose-950 text-rose-200 border border-rose-700'}`,
       }, endArm ? '한 번 더 누르면 종료' : '■ 게임 종료'))),
-    h('div', { key: 'f', className: 'text-xs text-slate-500' }, `그림 ${cfg.matchMode === 2 ? '2개 이상' : '3개 모두'} 일치 시 당첨`),
+    !land && h('div', { key: 'f', className: 'text-xs text-slate-500' }, `그림 ${cfg.matchMode === 2 ? '2개 이상' : '3개 모두'} 일치 시 당첨`),
     debug && h('button', { key: 'd', type: 'button', onClick: () => drawRef.current(), className: 'px-4 py-2 rounded-xl bg-emerald-400 text-slate-950 font-black text-sm' }, '지금 뽑기 (테스트)'),
     window.BONG_DEMO && status === 'playing' && h('div', { key: 'demo', className: 'flex flex-wrap gap-2 justify-center' },
       [(cfg.prizes || []).find((x) => !/큐/.test(String(x.name))), (cfg.prizes || []).find((x) => /큐/.test(String(x.name)))].filter(Boolean).map((x) =>
@@ -1124,6 +1177,7 @@ function AdminPanel({ cloud, showToast, logout, onBack }) {
       h('div', { className: 'px-3 py-1.5 rounded-full text-sm font-black', style: { border: '1.5px solid rgba(251,191,36,.7)' } },
         h('span', { className: 'gold' }, `제 ${round}회차`), h('span', { className: 'text-slate-500' }, ' | '), h('span', { className: 'mint' }, `가동 ${playingCount}대`)),
       onBack && B('테이블 화면', onBack, 'px-3 py-2 rounded-full bg-emerald-400 text-slate-950 text-xs font-black'),
+      h(FullBtn, { showToast }),
       B('로그아웃', logout, 'px-3 py-2 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300')),
 
     h('div', { className: 'max-w-3xl mx-auto p-4 sm:p-6 space-y-5' },
