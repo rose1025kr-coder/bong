@@ -1268,14 +1268,14 @@ function AdminPanel({ cloud, showToast, logout, onBack }) {
             h('div', { className: 'text-xs text-slate-300' }, '당첨 ', h('b', { className: 'gold' }, `${(stats.tableWins || {})[id] || 0}회`)),
             cuePrize && B(prizeAllowedAt(cuePrize, id) ? '개인큐 O' : '개인큐 X', () => toggleCueAt(id),
               `w-full py-1.5 rounded-lg text-xs font-black ${prizeAllowedAt(cuePrize, id) ? 'bg-emerald-900 text-emerald-100' : 'bg-rose-900 text-rose-100'}`),
-            slots[id] && B('번호 해제', () => releaseSlots([id]), 'w-full py-1.5 rounded-lg bg-slate-800 text-xs font-bold text-slate-300'));
+            slots[id] && B('번호 해제', () => setPinReq({ title: `🔌 태블릿 ${id} 번호 해제`, sub: '연결을 해제하려면 관리자 비밀번호를 입력하세요', run: () => releaseSlots([id]) }), 'w-full py-1.5 rounded-lg bg-slate-800 text-xs font-bold text-slate-300'));
         })),
         h('div', { className: 'flex flex-wrap gap-2' },
           B('전체 초기화', resetAll, 'px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 font-bold text-sm'),
           B('새 회차 시작', newRound, 'px-4 py-2.5 rounded-xl bg-indigo-500 font-bold text-sm')),
         h('div', { className: 'flex flex-wrap items-center gap-2' },
           h('span', { className: 'text-sm mint font-bold' }, `연결된 태블릿 ${Object.keys(slots).length} / 9대`),
-          Object.keys(slots).length > 0 && B('전체 번호 해제', () => { if (window.confirm('모든 태블릿 번호를 해제할까요? 각 태블릿에서 다시 들어와야 합니다.')) releaseSlots(TABLE_IDS); }, 'px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold')),
+          Object.keys(slots).length > 0 && B('전체 번호 해제', () => setPinReq({ title: '🔌 전체 번호 해제', sub: '9대 모두 연결이 해제되고 각 태블릿에서 다시 들어와야 합니다. 관리자 비밀번호를 입력하세요', run: () => releaseSlots(TABLE_IDS) }), 'px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold')),
         h('div', { className: 'text-xs text-slate-400 break-all' }, `서브 태블릿도 같은 주소(${base})로 들어가 "당구대 태블릿"을 누르면 순서대로 번호가 붙습니다.`)),
 
       // 최근 당첨 (운영 탭)
