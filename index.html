@@ -5,12 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#021a13" />
 <title>봉당구장 잭팟</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
+  html { background: #021a13; min-height: 100%; }
   html, body { min-height: 100%; }
+  :fullscreen, ::backdrop { background: #021a13; }
   body { margin: 0; color: #f8fafc; background: #03231a; background: radial-gradient(circle at 50% 0%, #0b4d36 0%, #052e22 45%, #021a13 100%); background-attachment: fixed; font-family: 'Pretendard', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif; }
   .card { background: rgba(4, 38, 28, 0.88); border: 1px solid rgba(110, 231, 183, 0.18); border-radius: 26px; }
   .sub { background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(110, 231, 183, 0.14); border-radius: 20px; }
@@ -387,7 +391,7 @@ function FullBtn({ showToast }) {
     if (!f) { showToast(msg); return; }
     try { const r = f.call(el); if (r && r.catch) r.catch(() => showToast(msg)); } catch { showToast(msg); }
   };
-  return h('button', { type: 'button', onClick: go, 'aria-label': on ? '전체화면 끝내기' : '전체화면', className: 'w-10 h-10 rounded-full bg-slate-900 border border-slate-700 text-lg text-slate-300 shrink-0' }, on ? '✕' : '⛶');
+  return h('button', { type: 'button', onClick: go, className: 'h-10 px-3 rounded-full bg-amber-300 text-slate-950 text-sm font-black shrink-0 active:scale-95' }, on ? '✕ 전체화면 끄기' : '⛶ 전체화면');
 }
 
 function TopBar({ title, conn, children }) {
@@ -880,7 +884,7 @@ function AdminGate({ cloud, showToast, onBack, onExit }) {
     else showToast('비밀번호가 일치하지 않습니다');
   };
   return h('div', { className: 'min-h-screen' },
-    h(TopBar, { title: cfg.title || '봉당구장 잭팟', conn }),
+    h(TopBar, { title: cfg.title || '봉당구장 잭팟', conn }, h(FullBtn, { showToast })),
     h('div', { className: 'max-w-sm mx-auto p-6 pt-12' },
       h('div', { className: 'card p-6' },
         loaded
