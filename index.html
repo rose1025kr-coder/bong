@@ -395,6 +395,12 @@ function LostBanner({ lost }) {
 }
 
 // 전체화면 켜기/끄기 버튼 (메인용)
+function SoundBtn() {
+  const [on, setOn] = useState(() => LS.get('bong_sound_admin') !== '0');
+  useEffect(() => { window.__bongAdminSound = on; }, [on]);
+  return h('button', { type: 'button', onClick: () => { enableSound(); const v = !on; setOn(v); LS.set('bong_sound_admin', v ? '1' : '0'); }, 'aria-label': '소리', className: 'w-10 h-10 rounded-full bg-slate-900 border border-slate-700 text-lg shrink-0' }, on ? '🔊' : '🔇');
+}
+
 function FullBtn({ showToast }) {
   const [on, setOn] = useState(false);
   useEffect(() => {
@@ -427,15 +433,21 @@ function TopBar({ title, conn, children }) {
 
 function WinOverlay({ win, onClose, sub, action }) {
   if (!win) return null;
-  return h('div', { className: 'fixed inset-0 z-50 flex items-center justify-center p-6', style: { background: 'rgba(0,0,0,.78)' }, onClick: action ? undefined : onClose },
-    h('div', { className: 'pop glow w-full max-w-md rounded-[32px] p-8 text-center space-y-4', style: { background: 'linear-gradient(#0b4d36,#04261c)', border: '4px solid #fbbf24' } },
+  const land = window.innerWidth > window.innerHeight && window.innerWidth >= 560;
+  const wheel = win.pickOf && win.pickRot ? h(WheelMirror, { key: `${win.id}_${win.pickRot}`, n: win.pickOf, rot: win.pickRot, pick: win.pick, size: Math.round(Math.max(170, land ? Math.min(320, window.innerHeight * 0.5, window.innerWidth * 0.3) : Math.min(260, window.innerWidth * 0.55, window.innerHeight * 0.32))) }) : null;
+  const two = land && wheel;
+  return h('div', { className: 'fixed inset-0 z-50 flex justify-center p-6 overflow-y-auto', style: { background: 'rgba(0,0,0,.78)' }, onClick: action ? undefined : onClose },
+    h('div', { className: `pop glow w-full rounded-[32px] text-center my-auto ${two ? 'max-w-5xl p-6 grid grid-cols-2 gap-6 items-center' : 'max-w-md p-6 sm:p-8 space-y-4'}`, style: { background: 'linear-gradient(#0b4d36,#04261c)', border: '4px solid #fbbf24' } },
+      h('div', { className: 'space-y-4' },
       h('div', { className: 'text-3xl font-black gold' }, '🎉 축하합니다! 🎉'),
       h('div', { className: 'flex justify-center gap-2' }, [0, 1, 2].map((i) => h('div', { key: i, className: 'rounded-2xl bg-white flex items-center justify-center', style: { width: 84, height: 84 } }, h(Sym, { id: Number(win.sym), size: 64 })))),
       h('div', { className: 'text-3xl sm:text-4xl font-black text-white' }, h('span', { className: 'winpulse' }, win.text || win.name)),
       sub && h('div', { className: 'text-lg font-bold mint' }, sub),
+      !two && wheel,
       action
         ? h('button', { type: 'button', onClick: action.onClick, className: 'mt-2 w-full py-4 rounded-2xl bg-amber-300 text-slate-950 text-2xl font-black active:scale-95' }, action.label)
-        : h('div', { className: 'text-sm text-slate-300' }, '화면을 누르면 닫힙니다')));
+        : h('div', { className: 'text-sm text-slate-300' }, '화면을 누르면 닫힙니다')),
+      two && wheel));
 }
 
 function PinPad({ onDone, title, sub }) {
@@ -492,6 +504,63 @@ function Player({ flip, width }) {
     h('circle', { cx: 190, cy: 80, r: 8, fill: '#fff', stroke: '#94a3b8', strokeWidth: 1.5 }),
     h('circle', { cx: 160, cy: 98, r: 8, fill: '#facc15', stroke: '#a16207', strokeWidth: 1.5 }),
     h('circle', { cx: 199, cy: 96, r: 8, fill: '#dc2626' }));
+}
+
+// 당첨자 정하기 룰렛 (2~8명, 칸은 똑같이 나뉘고 결과는 랜덤)
+const PICK_COLORS = ['#ef4444', '#3b82f6', '#22c55e', '#facc15', '#a855f7', '#f97316', '#06b6d4', '#ec4899'];
+function WheelDisk({ n, rot, spinning, size }) {
+  const slice = 360 / n;
+  return h('div', { style: { position: 'relative', width: size, height: size, margin: '0 auto' } },
+    h('div', { style: { position: 'absolute', left: '50%', top: -10, transform: 'translateX(-50%)', zIndex: 2, width: 0, height: 0, borderLeft: '14px solid transparent', borderRight: '14px solid transparent', borderTop: '26px solid #fff' } }),
+    h('div', { style: {
+      width: size, height: size, borderRadius: '50%', border: '5px solid #fbbf24', position: 'relative', boxShadow: '0 0 24px rgba(251,191,36,.4)',
+      transform: `rotate(${rot}deg)`, transition: spinning ? 'transform 4s cubic-bezier(.15,.7,.1,1)' : 'none',
+      background: `conic-gradient(${Array.from({ length: n }, (_, i) => `${PICK_COLORS[i]} ${i * slice}deg ${(i + 1) * slice}deg`).join(',')})`,
+    } }, Array.from({ length: n }, (_, i) => h('div', { key: i, style: {
+      position: 'absolute', left: '50%', top: '50%', width: 0, height: 0,
+      transform: `rotate(${(i + 0.5) * slice}deg) translateY(-${size * 0.33}px)`,
+    } }, h('div', { style: { transform: 'translate(-50%,-50%)', color: '#fff', fontWeight: 900, fontSize: size * 0.13, textShadow: '0 2px 4px rgba(0,0,0,.6)' } }, i + 1)))));
+}
+
+// 메인 화면용: 서브에서 돌린 원판을 똑같이 돌려 보여줌
+function WheelMirror({ n, rot, pick, size }) {
+  const [r, setR] = useState(0);
+  const [spinning, setSpinning] = useState(false);
+  useEffect(() => { const t = setTimeout(() => { setSpinning(true); setR(rot); }, 50); return () => clearTimeout(t); }, [rot]);
+  return h('div', { className: 'rounded-2xl p-4 space-y-3', style: { background: 'rgba(0,0,0,.35)', border: '2px solid rgba(251,191,36,.5)' } },
+    h('div', { className: 'text-xl font-black gold' }, `🎯 ${n}명 중 받을 사람 뽑는 중`),
+    h(WheelDisk, { n, rot: r, spinning, size }),
+    pick ? h('div', { className: 'pop text-4xl font-black', style: { color: PICK_COLORS[pick - 1] } }, h('span', { className: 'winpulse' }, `${pick}번 손님 당첨!`))
+      : h('div', { className: 'text-base text-slate-300' }, '돌아가는 중...'));
+}
+
+function PickWheel({ size, onDone, onBusy, onSpin }) {
+  const [n, setN] = useState(0);
+  const [rot, setRot] = useState(0);
+  const [spin, setSpin] = useState(false);
+  const [res, setRes] = useState(null);
+  const slice = n ? 360 / n : 0;
+  const go = () => {
+    if (spin || res || n < 2) return;
+    // 공평한 추첨: 모든 번호가 똑같은 확률(1/n)
+    const pick = (() => { try { const a = new Uint32Array(1), lim = Math.floor(0x100000000 / n) * n; do { crypto.getRandomValues(a); } while (a[0] >= lim); return a[0] % n; } catch { return Math.floor(Math.random() * n); } })();
+    const c = (pick + 0.5) * slice + (Math.random() - 0.5) * slice * 0.6;
+    const target = 360 * 6 + ((360 - c) % 360);
+    setSpin(true); onBusy(true);
+    setRot(target);
+    if (onSpin) onSpin(n, target);
+    setTimeout(() => { setSpin(false); setRes(pick + 1); onDone(pick + 1, n); setTimeout(() => onBusy(false), 6000); }, 4100);
+  };
+  return h('div', { className: 'rounded-2xl p-4 space-y-3', style: { background: 'rgba(0,0,0,.35)', border: '2px solid rgba(251,191,36,.5)' } },
+    h('div', { className: 'text-xl font-black gold' }, '🎯 누가 받을까요?'),
+    !res && h('div', { className: 'flex flex-wrap justify-center gap-2' },
+      h('span', { className: 'text-sm mint font-bold self-center mr-1' }, '인원'),
+      [2, 3, 4, 5, 6, 7, 8].map((k) => h('button', { key: k, type: 'button', disabled: spin, onClick: () => setN(k),
+        className: `w-11 h-11 rounded-xl text-lg font-black active:scale-95 ${n === k ? 'bg-amber-300 text-slate-950' : 'bg-slate-800 text-white'}` }, k))),
+    n >= 2 && h(WheelDisk, { n, rot, spinning: spin, size }),
+    n >= 2 && !res && h('button', { type: 'button', disabled: spin, onClick: go, className: 'w-full py-3 rounded-2xl bg-amber-300 text-slate-950 text-xl font-black active:scale-95 disabled:opacity-60' }, spin ? '돌아가는 중...' : '🎯 돌리기'),
+    n < 2 && h('div', { className: 'text-sm text-slate-300' }, '같이 친 인원을 고르세요'),
+    res && h('div', { className: 'pop text-4xl font-black', style: { color: PICK_COLORS[res - 1] } }, h('span', { className: 'winpulse' }, `${res}번 당첨!`), h('div', { className: 'text-base text-slate-300 mt-1' }, `${n}명 중`)));
 }
 
 // 받침에 따라 '이/가'
@@ -575,6 +644,7 @@ function TableView({ tableId, cloud, showToast, debug, intervalOverride, onAdmin
   const [endArm, setEndArm] = useState(false);
   const pendingResetRef = useRef(null);
   const forceRef = useRef(null);
+  const pickBusyRef = useRef(false);
   const [pinOpen, setPinOpen] = useState(false);
   const intervalSec = intervalOverride || Math.max(4, Math.round(num(cfg.spinSec, 8)));
   const [toNext, setToNext] = useState(intervalSec);
@@ -717,9 +787,7 @@ function TableView({ tableId, cloud, showToast, debug, intervalOverride, onAdmin
     await new Promise((r) => setTimeout(r, 50));
     const next = start.map((p, i) => p + N * (2 + i) + ((res[i] - (p % N) + N) % N));
     posRef.current = next; setPos(next); setPhase('stopping');
-    const tick = soundRef.current ? setInterval(() => beep(880, 0.03), 110) : null;
     setTimeout(() => {
-      clearInterval(tick);
       if (gen !== genRef.current) { busy.current = false; setPhase(statusRef.current === 'playing' ? 'spin' : 'idle'); return; }
       posRef.current = res; setPos(res); setPhase('result');
       if (prize) {
@@ -728,9 +796,10 @@ function TableView({ tableId, cloud, showToast, debug, intervalOverride, onAdmin
         const isCue = Number(prize.sym) === 0 || /큐/.test(String(prize.name)); // 당구 큐대(개인큐)는 5분
         const at = Date.now();
         setAck(false); setNow(at);
-        setWin({ name: prize.name, sym: prize.sym, text, at, until: at + (isCue ? HOLD.cue : HOLD.normal) * 1000 });
+        const winId = `r${rnd}_t${tableId}_${at}`;
+        setWin({ id: winId, name: prize.name, sym: prize.sym, text, at, until: at + (isCue ? HOLD.cue : HOLD.normal) * 1000 });
         if (soundRef.current) playWin(); // 모든 당첨에 박수 효과음
-        if (db) setDoc(doc(db, WINS, `r${rnd}_t${tableId}_${Date.now()}`), {
+        if (db) setDoc(doc(db, WINS, winId), {
           tableId, prize: prize.name, prizeId: prize.id, sym: Number(prize.sym), round: rnd, hoursAt,
           issuedAt: Date.now(), serverTime: serverTimestamp(),
         }).catch((e) => showToast(`당첨 전송 오류: ${errMsg(e)}`));
@@ -739,7 +808,6 @@ function TableView({ tableId, cloud, showToast, debug, intervalOverride, onAdmin
         if (db && isCuePrize(prize)) setDoc(doc(db, CMD, 'event_state'), { action: 'ended', reason: 'cue', eventRound: rnd, sourceTableId: tableId, cmdId: `evt_${at}_${rid()}`, issuedAt: at }).catch(() => {});
       } else {
         setMsg('아쉽게 꽝! 다시 돌아갑니다');
-        if (soundRef.current) beep(196, 0.35, 'sawtooth', 0.04);
       }
       if (!prize) setTimeout(() => { if (gen === genRef.current) resume(); }, 3000); // 꽝은 3초 뒤 자동으로 다시 회전, 당첨은 '룰렛 재개' 버튼을 눌러야 회전
     }, 2000);
@@ -772,7 +840,7 @@ function TableView({ tableId, cloud, showToast, debug, intervalOverride, onAdmin
     const t = setInterval(() => {
       const n = Date.now();
       setNow(n);
-      if (n >= win.until) resume();
+      if (n >= win.until && !pickBusyRef.current) resume(); // 당첨자 뽑는 중이면 기다림
     }, 500);
     return () => clearInterval(t);
   }, [win]);
@@ -797,6 +865,12 @@ function TableView({ tableId, cloud, showToast, debug, intervalOverride, onAdmin
   const paused = status === 'paused';
   const ended = evt?.action === 'ended' && evt?.eventRound === round;
 
+  const pickEl = win && h(PickWheel, {
+    key: win.id, size: Math.round(Math.max(170, land ? Math.min(330, vp.h * 0.5, vp.w * 0.3) : Math.min(300, vp.w * 0.55, vp.h * 0.32))),
+    onBusy: (b) => { pickBusyRef.current = b; },
+    onSpin: (n, target) => { if (db && win.id) setDoc(doc(db, WINS, win.id), { pickOf: n, pickRot: target }, { merge: true }).catch(() => {}); },
+    onDone: (pick, n) => { if (db && win.id) setDoc(doc(db, WINS, win.id), { pick, pickOf: n }, { merge: true }).catch(() => {}); },
+  });
   const titleSize = Math.round(land ? Math.min(66, vp.h * 0.075, vp.w * 0.05) : Math.min(84, vp.w * 0.085));
   const showPlayers = vp.w >= 700;
   const titleEl = h('div', { className: 'w-full flex items-center justify-center', style: { gap: Math.round(vp.w * 0.025) } },
@@ -851,22 +925,28 @@ function TableView({ tableId, cloud, showToast, debug, intervalOverride, onAdmin
       h('div', { className: 'text-xl sm:text-3xl font-bold text-white' }, ended ? '모든 보상이 소진되었습니다. 참여해 주셔서 감사합니다!' : '👆 화면을 터치하면 게임이 시작됩니다'),
       null),
 
-    // 당첨 화면
-    win && h('div', { className: 'fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto', style: { background: 'rgba(0,0,0,.84)' } },
-      h('div', { className: 'pop glow w-full max-w-lg rounded-[32px] p-6 sm:p-8 text-center space-y-4', style: { background: 'linear-gradient(#0b4d36,#04261c)', border: '4px solid #fbbf24' } },
-        h('div', { className: 'text-4xl sm:text-5xl font-black gold' }, h('span', { className: 'winpulse' }, '🎉 당첨 🎉')),
-        h('div', { className: 'flex justify-center gap-2' }, [0, 1, 2].map((i) => h('div', { key: i, className: 'rounded-2xl bg-white flex items-center justify-center', style: { width: 84, height: 84 } }, h(Sym, { id: Number(win.sym), size: 64 })))),
-        h('div', { className: 'text-3xl sm:text-4xl font-black text-white' }, h('span', { className: 'winpulse' }, win.text)),
-        h('div', { className: 'text-base font-bold mint' }, `태블릿 ${tableId}`),
-        noticeOn && h('div', { className: 'pop rounded-2xl p-4', style: { background: '#7f1d1d', border: '2px solid #fca5a5' } },
-          h('div', { className: 'text-2xl font-black text-white' }, '📢 직원에게 보여주세요'),
-          h('div', { className: 'text-base font-bold mt-1', style: { color: '#fecaca' } }, '임의로 넘길 시 보상이 힘들 수 있습니다.')),
-        noticeOn && !ack && h('button', { type: 'button', onClick: () => setAck(true), className: 'w-full py-4 rounded-2xl bg-white text-slate-950 text-2xl font-black active:scale-95' }, '✔ 직원확인'),
-        ack && h('button', {
-          type: 'button', disabled: remain > 0, onClick: resume,
-          className: 'w-full py-4 rounded-2xl bg-amber-300 text-slate-950 text-2xl font-black active:scale-95 disabled:opacity-60',
-        }, remain > 0 ? `⏳ ${mmss(remain)} 뒤 룰렛 재개` : '▶ 룰렛 재개'),
-        h('div', { className: 'text-sm text-slate-300' }, remain > 0 ? `${mmss(remain)} 뒤 룰렛이 자동으로 다시 돌아갑니다` : '곧 다시 돌아갑니다'))),
+    // 당첨 화면 (가로 화면은 왼쪽 당첨 내용 · 오른쪽 받을 사람 룰렛)
+    win && h('div', { className: 'fixed inset-0 z-50 flex justify-center p-4 overflow-y-auto', style: { background: 'rgba(0,0,0,.84)' } },
+      h('div', {
+        className: `pop glow w-full rounded-[32px] text-center my-auto ${land ? 'max-w-5xl p-5 grid grid-cols-2 gap-5 items-center' : 'max-w-lg p-5 sm:p-7 space-y-3'}`,
+        style: { background: 'linear-gradient(#0b4d36,#04261c)', border: '4px solid #fbbf24' },
+      },
+        h('div', { className: 'space-y-3' },
+          h('div', { className: `${land ? 'text-4xl' : 'text-4xl sm:text-5xl'} font-black gold` }, h('span', { className: 'winpulse' }, '🎉 당첨 🎉')),
+          h('div', { className: 'flex justify-center gap-2' }, [0, 1, 2].map((i) => h('div', { key: i, className: 'rounded-2xl bg-white flex items-center justify-center', style: { width: land ? 72 : 84, height: land ? 72 : 84 } }, h(Sym, { id: Number(win.sym), size: land ? 54 : 64 })))),
+          h('div', { className: 'text-3xl sm:text-4xl font-black text-white' }, h('span', { className: 'winpulse' }, win.text)),
+          h('div', { className: 'text-base font-bold mint' }, `태블릿 ${tableId}`),
+          !land && pickEl,
+          noticeOn && h('div', { className: 'pop rounded-2xl p-4', style: { background: '#7f1d1d', border: '2px solid #fca5a5' } },
+            h('div', { className: 'text-2xl font-black text-white' }, '📢 직원에게 보여주세요'),
+            h('div', { className: 'text-base font-bold mt-1', style: { color: '#fecaca' } }, '임의로 넘길 시 보상이 힘들 수 있습니다.')),
+          noticeOn && !ack && h('button', { type: 'button', onClick: () => setAck(true), className: 'w-full py-4 rounded-2xl bg-white text-slate-950 text-2xl font-black active:scale-95' }, '✔ 직원확인'),
+          ack && h('button', {
+            type: 'button', disabled: remain > 0, onClick: resume,
+            className: 'w-full py-4 rounded-2xl bg-amber-300 text-slate-950 text-2xl font-black active:scale-95 disabled:opacity-60',
+          }, remain > 0 ? `⏳ ${mmss(remain)} 뒤 룰렛 재개` : '▶ 룰렛 재개'),
+          h('div', { className: 'text-sm text-slate-300' }, remain > 0 ? `${mmss(remain)} 뒤 룰렛이 자동으로 다시 돌아갑니다` : '곧 다시 돌아갑니다')),
+        land && pickEl)),
 
     announce && h('div', { className: 'fixed inset-0 z-[60] flex items-center justify-center p-6', style: { background: 'rgba(0,0,0,.82)' } },
       h('div', { className: 'pop glow w-full max-w-lg rounded-[32px] p-8 text-center space-y-5', style: { background: 'linear-gradient(#4c1d95,#1e1b4b)', border: '4px solid #fbbf24' } },
@@ -943,6 +1023,12 @@ function AdminPanel({ cloud, showToast, logout, onBack }) {
   const [tab, setTab] = useState('control');
   const [pinReq, setPinReq] = useState(null); // { title, sub, run }
   const winsRef = useRef([]); winsRef.current = wins;
+  useEffect(() => {
+    if (onBack) return;
+    const f = () => enableSound();
+    document.addEventListener('pointerdown', f); document.addEventListener('keydown', f);
+    return () => { document.removeEventListener('pointerdown', f); document.removeEventListener('keydown', f); };
+  }, []);
   const [slots, setSlots] = useState({});
   const [curSitePw, setCurSitePw] = useState('');
   const [newSitePw, setNewSitePw] = useState('');
@@ -1011,9 +1097,16 @@ function AdminPanel({ cloud, showToast, logout, onBack }) {
       setWins(list);
       if (list.length > 80) { const bb = writeBatch(db); list.slice(80).forEach((w) => bb.delete(doc(db, WINS, w.id))); bb.commit().catch(() => {}); } // 오래된 내역 삭제
       if (!first) sn.docChanges().forEach((ch) => {
+        if (ch.type === 'modified') {
+          const m = ch.doc.data(), id = ch.doc.id;
+          if (m.pickRot) setPopup((pv) => ({ ...(pv && pv.id === id ? pv : { id, name: m.prize, sym: m.sym, tableId: m.tableId, text: `태블릿 ${m.tableId} · ${m.prize}${josa(m.prize)} 당첨입니다!` }), pickOf: m.pickOf, pickRot: m.pickRot, pick: m.pick || null }));
+          if (m.pick) showToast(`태블릿 ${m.tableId} ${m.prize} → ${m.pick}번 손님 (${m.pickOf}명 중)`);
+          return;
+        }
         if (ch.type !== 'added') return;
         const w = ch.doc.data();
-        setPopup({ name: w.prize, sym: w.sym, tableId: w.tableId });
+        setPopup({ id: ch.doc.id, name: w.prize, sym: w.sym, tableId: w.tableId, text: `태블릿 ${w.tableId} · ${w.prize}${josa(w.prize)} 당첨입니다!` });
+        if (!onBack && window.__bongAdminSound !== false) playWin(); // 메인에도 같은 박수 소리
         showToast(`태블릿 ${w.tableId} 당첨: ${w.prize}`);
       });
       first = false;
@@ -1022,7 +1115,7 @@ function AdminPanel({ cloud, showToast, logout, onBack }) {
 
   useEffect(() => {
     if (!popup) return;
-    const t = setTimeout(() => setPopup(null), 6000);
+    const t = setTimeout(() => setPopup(null), 60000); // 1분 뒤 자동으로 닫힘 (누르면 바로 닫힘)
     return () => clearTimeout(t);
   }, [popup]);
 
@@ -1226,6 +1319,7 @@ function AdminPanel({ cloud, showToast, logout, onBack }) {
       h('div', { className: 'px-3 py-1.5 rounded-full text-sm font-black', style: { border: '1.5px solid rgba(251,191,36,.7)' } },
         h('span', { className: 'gold' }, `제 ${round}회차`), h('span', { className: 'text-slate-500' }, ' | '), h('span', { className: 'mint' }, `가동 ${playingCount}대`)),
       onBack && B('테이블 화면', onBack, 'px-3 py-2 rounded-full bg-emerald-400 text-slate-950 text-xs font-black'),
+      !onBack && h(SoundBtn, null),
       h(FullBtn, { showToast }),
       B('로그아웃', logout, 'px-3 py-2 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300')),
 
@@ -1284,7 +1378,7 @@ function AdminPanel({ cloud, showToast, logout, onBack }) {
           : h('div', { className: 'space-y-2 max-h-96 overflow-y-auto pr-1' }, wins.slice(0, 80).map((w) => h('div', { key: w.id, className: 'sub p-3 flex items-center gap-3' },
             h('div', { className: 'w-12 h-12 rounded-xl bg-white/95 flex items-center justify-center shrink-0' }, h(Sym, { id: Number(w.sym), size: 36 })),
             h('div', { className: 'min-w-0' },
-              h('div', { className: 'font-black' }, h('span', { className: 'gold' }, `태블릿 ${w.tableId} `), w.prize),
+              h('div', { className: 'font-black' }, h('span', { className: 'gold' }, `태블릿 ${w.tableId} `), w.prize, w.pick ? h('span', { className: 'mint text-sm' }, ` → ${w.pick}번 손님 (${w.pickOf}명 중)`) : null),
               h('div', { className: 'text-xs mint' }, `🕒 ${new Date(w.issuedAt || 0).toLocaleTimeString('ko-KR')}`, w.hoursAt ? ` · ⏱ 누적 ${fmtHours(w.hoursAt)}` : ''))))))),
 
       tab === 'prize' && h(React.Fragment, null,
